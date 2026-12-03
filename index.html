@@ -13,20 +13,22 @@
     * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none; }
     html, body {
       margin:0; padding:0;
-      width:100vw; height:100%; height:100dvh;
+      width:100%; height:100%;
       overflow:hidden; background:#0b0714;
       padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
       color:var(--text); font-family:"Courier New",Courier,monospace;
-      touch-action:none; overscroll-behavior:none; position:fixed; inset:0;
+      touch-action:none; overscroll-behavior:none;
     }
-    #game-container { width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
+    #game-container { width:100%; height:100%; height:100dvh; display:flex; align-items:center; justify-content:center; }
     #game-container canvas { image-rendering:pixelated; image-rendering:crisp-edges; max-width:100%; max-height:100%; }
     #boot-status {
       position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
-      gap:12px; padding:24px; text-align:center; background:#0b0714; z-index:50;
+      gap:10px; padding:24px; text-align:center; background:#0b0714; z-index:50;
     }
-    #boot-status h1 { margin:0; font-size:26px; color:var(--yellow); }
-    #boot-status p { margin:0; max-width:560px; font-size:13px; line-height:1.5; color:var(--cyan); word-break:break-word; }
+    #boot-status h1 { margin:0; font-size:32px; letter-spacing:3px; color:var(--yellow); text-shadow:0 0 14px var(--magenta); }
+    #boot-status .boot-sub { margin:0; font-size:20px; font-weight:700; letter-spacing:2px; color:var(--cyan); }
+    #boot-status .boot-date { margin:0; font-size:22px; font-weight:700; letter-spacing:4px; color:var(--magenta); }
+    #boot-msg { margin:10px 0 0; max-width:520px; font-size:12px; line-height:1.5; color:#c7b8ff; word-break:break-word; }
     #portrait-overlay {
       display:none; position:fixed; bottom:max(10px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
       background:rgba(11,7,20,.94); border:2px solid var(--yellow); color:var(--yellow);
@@ -39,13 +41,17 @@
 </head>
 <body>
   <div id="boot-status">
-    <h1>ZDBO AFTERHOUR</h1>
-    <p id="boot-msg">Spiel wird geladen...</p>
+    <h1>AFTERHOUR</h1>
+    <p class="boot-sub">ROTTSTR</p>
+    <p class="boot-date">010127</p>
+    <p id="boot-msg">Lädt...</p>
   </div>
 
   <div id="game-container"></div>
   <div id="portrait-overlay">📱 HANDY INS QUERFORMAT DREHEN ↻</div>
 
+  <!-- Standard Phaser 3 Einbindung (ohne crossOrigin für maximale Safari/file:// Kompatibilität) -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
   <script>
   (function () {
     'use strict';
@@ -57,9 +63,6 @@
     var fallbackTried = false;
 
     document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
-    document.addEventListener('touchmove', function (e) {
-      if (e.scale && e.scale !== 1) e.preventDefault();
-    }, { passive: false });
 
     function showFatal(msg) {
       statusBox.classList.remove('hidden');
@@ -121,43 +124,40 @@
       }
     });
 
-    var PHASER_CDNS = [
-      { url: 'https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js', cors: true },
-      { url: 'https://cdnjs.cloudflare.com/ajax/libs/phaser/3.80.1/phaser.min.js', cors: true },
-      { url: 'https://unpkg.com/phaser@3.80.1/dist/phaser.min.js', cors: true },
-      { url: 'https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js', cors: false }
+    var FALLBACK_CDNS = [
+      'https://cdnjs.cloudflare.com/ajax/libs/phaser/3.80.1/phaser.min.js',
+      'https://unpkg.com/phaser@3.80.1/dist/phaser.min.js'
     ];
 
-    function loadPhaser(idx) {
-      if (typeof idx !== 'number') idx = 0;
-      if (window.Phaser) { initGameApp(); return; }
-      if (idx >= PHASER_CDNS.length) {
-        showFatal('Phaser 3 konnte nicht geladen werden. Bitte öffne die Datei in Safari, Chrome, Firefox oder Edge mit aktiver Internetverbindung.');
+    function ensurePhaser(idx) {
+      if (window.Phaser) {
+        initGameApp();
         return;
       }
-      statusMsg.textContent = 'Lade Spiel-Engine (' + (idx + 1) + '/' + PHASER_CDNS.length + ')...';
-      var entry = PHASER_CDNS[idx];
+      if (idx >= FALLBACK_CDNS.length) {
+        showFatal('Phaser 3 konnte nicht geladen werden. Bitte prüfe deine Internetverbindung und öffne die Datei direkt in Safari, Chrome, Firefox oder Edge.');
+        return;
+      }
+      statusMsg.textContent = 'Lade Spiel-Engine (Fallback ' + (idx + 1) + '/' + FALLBACK_CDNS.length + ')...';
       var s = document.createElement('script');
       var settled = false;
-      var timer = setTimeout(function () {
+      var t = setTimeout(function () {
         if (settled) return;
         settled = true;
-        loadPhaser(idx + 1);
+        ensurePhaser(idx + 1);
       }, 4500);
-
-      if (entry.cors) s.crossOrigin = 'anonymous';
-      s.src = entry.url;
+      s.src = FALLBACK_CDNS[idx];
       s.onload = function () {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        if (window.Phaser) initGameApp(); else loadPhaser(idx + 1);
+        clearTimeout(t);
+        if (window.Phaser) initGameApp(); else ensurePhaser(idx + 1);
       };
       s.onerror = function () {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        loadPhaser(idx + 1);
+        clearTimeout(t);
+        ensurePhaser(idx + 1);
       };
       document.head.appendChild(s);
     }
@@ -247,7 +247,6 @@
         return sprite;
       }
 
-      // Schnelles, mobilesicheres Trimmen (skaliert übergroße Bilder vorab auf max 256px)
       function trimSpriteTexture(scene, sourceKey, outKey) {
         try {
           if (scene.textures.exists(outKey)) return outKey;
@@ -440,7 +439,10 @@
       }
       var audio = new TechnoAudio();
 
-      function unlockAudioOnce() { audio.start(); }
+      function unlockAudioOnce() {
+        if (!audio.isPlaying) audio.start();
+        else audio.init();
+      }
       window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
       window.addEventListener('keydown', unlockAudioOnce, { passive: true });
 
@@ -589,7 +591,7 @@
       }
 
       // =======================================================================
-      // SCHNELLER, ROBUSTER PARALLEL-BILDLADER (VERHINDERT HÄNGEN BEIM START)
+      // NICHT-BLOCKIERENDER BILDLADER
       // =======================================================================
       function loadImageFast(urls, timeoutMs) {
         return new Promise(function (resolve) {
@@ -603,7 +605,7 @@
               if (done) return;
               done = true;
               tryNext();
-            }, timeoutMs || 700);
+            }, timeoutMs || 500);
 
             img.onload = function () {
               if (done) return;
@@ -624,9 +626,6 @@
         });
       }
 
-      // =======================================================================
-      // BOCHUM HINTERGRUND-WELT
-      // =======================================================================
       function fitBgSprite(sprite) {
         var tex = sprite.texture.getSourceImage();
         var iw = (tex && (tex.naturalWidth || tex.width)) ? (tex.naturalWidth || tex.width) : 920;
@@ -740,9 +739,8 @@
             buildTextures(this);
             bootedOnce = true;
             var self = this;
-            var finished = false;
+            var startedMenu = false;
 
-            // Alle 18 gewünschten Assets definieren (prüft ./ und ./assets/)
             var tasks = [];
             BOCHUM_SECTIONS.forEach(function (sec) {
               tasks.push({ key: sec.key, trim: false, urls: ['./' + sec.file, './assets/' + sec.file] });
@@ -760,59 +758,47 @@
             var loadedMap = {};
             var doneCount = 0;
 
-            function finalizeBoot() {
-              if (finished) return;
-              finished = true;
-
-              function getTexKey(tag, fallback) {
-                if (loadedMap[tag]) return loadedMap[tag];
-                return fallback;
-              }
-
+            function syncRegistry() {
               var bgTextureKeys = {};
               BOCHUM_SECTIONS.forEach(function (sec) {
-                bgTextureKeys[sec.id] = getTexKey(sec.key, sec.key);
+                bgTextureKeys[sec.id] = loadedMap[sec.key] || sec.key;
               });
-
-              var kalleTex = getTexKey('raver', null);
-              var uschiTex = getTexKey('raverin', null);
-              var playerTextures = {
+              var kalleTex = loadedMap.raver || null;
+              var uschiTex = loadedMap.raverin || null;
+              self.registry.set('bgTextureKeys', bgTextureKeys);
+              self.registry.set('playerTextures', {
                 kalle: kalleTex ? [kalleTex, kalleTex] : ['fb-raver-0', 'fb-raver-1'],
                 uschi: uschiTex ? [uschiTex, uschiTex] : ['fb-raverin-0', 'fb-raverin-1']
-              };
+              });
+              self.registry.set('enemyTextures', {
+                zivicop: loadedMap.zivi || 'fb-zivicop',
+                druffi: loadedMap.druffi || 'fb-druffi',
+                tuersteher: loadedMap.tuersteher || 'fb-tuersteher'
+              });
+              self.registry.set('powerupTextures', {
+                speed: loadedMap.speed || 'fb-speed',
+                pfeffi: loadedMap.pfeffi || 'fb-pfeffi',
+                wasser: loadedMap.h20 || 'fb-wasser'
+              });
+              self.registry.set('stickerKey', loadedMap.zdbo || 'fb-zdbo');
+              if (!self.registry.get('selectedCharacter')) self.registry.set('selectedCharacter', 'kalle');
+            }
 
-              var enemyTextures = {
-                zivicop: getTexKey('zivi', 'fb-zivicop'),
-                druffi: getTexKey('druffi', 'fb-druffi'),
-                tuersteher: getTexKey('tuersteher', 'fb-tuersteher')
-              };
-
-              var powerupTextures = {
-                speed: getTexKey('speed', 'fb-speed'),
-                pfeffi: getTexKey('pfeffi', 'fb-pfeffi'),
-                wasser: getTexKey('h20', 'fb-wasser')
-              };
-
-              var zdboStickerTex = getTexKey('zdbo', 'fb-zdbo');
-
-              self.registry.set('bgTextureKeys', bgTextureKeys);
-              self.registry.set('playerTextures', playerTextures);
-              self.registry.set('enemyTextures', enemyTextures);
-              self.registry.set('powerupTextures', powerupTextures);
-              self.registry.set('stickerKey', zdboStickerTex);
-              self.registry.set('selectedCharacter', 'kalle');
-
+            function enterMenu() {
+              if (startedMenu) return;
+              startedMenu = true;
+              syncRegistry();
               statusBox.classList.add('hidden');
               self.scene.start('MenuScene');
             }
 
-            // Harte 2.5s Obergrenze: Spiel bleibt NIE im Ladebildschirm hängen!
-            var maxWait = setTimeout(finalizeBoot, 2500);
+            // Startet spätestens nach 800ms garantiert ins Menü!
+            var fastStartTimer = setTimeout(enterMenu, 800);
 
-            statusMsg.textContent = 'Lade Bochum-Grafiken (0/' + tasks.length + ')...';
+            statusMsg.textContent = 'Lädt...';
             tasks.forEach(function (t) {
-              loadImageFast(t.urls, 750).then(function (img) {
-                if (!finished && img) {
+              loadImageFast(t.urls, 450).then(function (img) {
+                if (img) {
                   try {
                     var rawKey = 'ext-' + t.key;
                     if (!self.textures.exists(rawKey)) self.textures.addImage(rawKey, img);
@@ -820,12 +806,11 @@
                   } catch (e) {}
                 }
                 doneCount++;
-                if (!finished) {
-                  statusMsg.textContent = 'Lade Bochum-Grafiken (' + doneCount + '/' + tasks.length + ')...';
-                  if (doneCount >= tasks.length) {
-                    clearTimeout(maxWait);
-                    finalizeBoot();
-                  }
+                syncRegistry();
+                if (doneCount >= tasks.length) {
+                  clearTimeout(fastStartTimer);
+                  if (!startedMenu) enterMenu();
+                  else if (self.scene.isActive('MenuScene')) self.scene.get('MenuScene').scene.restart();
                 }
               });
             });
@@ -918,10 +903,10 @@
             this.tweens.add({ targets: [btn, lbl], scaleX: 1.03, scaleY: 1.03, duration: 600, yoyo: true, repeat: -1 });
 
             function go() {
-              requestLandscapeFullscreen(true);
               audio.start();
               audio.setDuck(false);
               self.scene.start('GameScene');
+              requestLandscapeFullscreen(true);
             }
             btn.on('pointerdown', go);
             if (this.input.keyboard) {
@@ -1446,17 +1431,16 @@
       var initialRenderer = (window.location.protocol === 'file:') ? Phaser.CANVAS : Phaser.AUTO;
       launchPhaser(initialRenderer);
 
-      // Watchdog: falls WebGL beim Booten hängt, nach 3 Sek. auf CANVAS wechseln
       setTimeout(function () {
         if (!bootedOnce && !fallbackTried && window.Phaser) {
           fallbackTried = true;
           try { if (activeGame) activeGame.destroy(true); } catch (e) {}
           launchPhaser(Phaser.CANVAS);
         }
-      }, 3000);
+      }, 2200);
     }
 
-    loadPhaser(0);
+    ensurePhaser(0);
   })();
   </script>
 </body>
