@@ -553,25 +553,42 @@
         lastSync: 0
       };
 
+      // Dedupliziert automatisch alle Eintraege nach Spielername (behaelt jeweils nur den hoechsten Score)
       function normalizeList(arr) {
         if (!Array.isArray(arr)) return [];
-        return arr
-          .filter(function (x) { return x && typeof x.score === 'number' && x.score > 0; })
-          .map(function (x) {
-            var tsVal = 0;
-            if (typeof x.ts === 'number') tsVal = x.ts;
-            else if (x.created_at) {
-              var parsed = Date.parse(x.created_at);
-              if (!isNaN(parsed)) tsVal = parsed;
-            }
-            var cleanN = sliceUnicode(String(x.name || 'Raver').replace(/\s+/g, ' ').trim(), 16) || 'Raver';
-            return {
+        var byName = {};
+        for (var i = 0; i < arr.length; i++) {
+          var x = arr[i];
+          if (!x || typeof x.score !== 'number' || x.score <= 0) continue;
+          var tsVal = 0;
+          if (typeof x.ts === 'number') tsVal = x.ts;
+          else if (x.created_at) {
+            var parsed = Date.parse(x.created_at);
+            if (!isNaN(parsed)) tsVal = parsed;
+          }
+          var cleanN = sliceUnicode(String(x.name || 'Raver').replace(/\s+/g, ' ').trim(), 16) || 'Raver';
+          var cleanScore = Math.floor(x.score);
+          var existing = byName[cleanN];
+          if (!existing ||
+              cleanScore > existing.score ||
+              (cleanScore === existing.score && tsVal > 0 && (existing.ts === 0 || tsVal < existing.ts))) {
+            byName[cleanN] = {
               id: x.id || null,
               name: cleanN,
-              score: Math.floor(x.score),
+              score: cleanScore,
               ts: tsVal
             };
-          })
+          }
+        }
+
+        var deduped = [];
+        for (var key in byName) {
+          if (Object.prototype.hasOwnProperty.call(byName, key)) {
+            deduped.push(byName[key]);
+          }
+        }
+
+        return deduped
           .sort(function (a, b) {
             if (b.score !== a.score) return b.score - a.score;
             return (a.ts || 0) - (b.ts || 0);
@@ -592,6 +609,9 @@
         lsSet(TOP10_KEY, JSON.stringify(clean));
         return clean;
       }
+
+      // Bestehende lokale Duplikate beim Start sofort bereinigen
+      saveLocalTop10(loadLocalTop10());
 
       function getCurrentTop10() {
         return globalState.list ? globalState.list : loadLocalTop10();
@@ -649,8 +669,9 @@
 
         if (LEADERBOARD_CONFIG.mode === 'supabase') {
           var base = getSupabaseBaseUrl();
-          var tbl = LEADERBOARD_CONFIG.supabaseTable || 'top_zdbo_highscores';
-          var url = base + '/rest/v1/' + tbl + '?select=id,name,score,created_at&order=score.desc,created_at.asc&limit=10';
+          var tbl = LEADERBOARD_CONFIG.supabaseTable || 'zdbo_highscores';
+          // Mehr Zeilen laden (limit=100), damit etwaige Alt-Duplikate sauber vor Top-10-Schnitt bereinigt werden
+          var url = base + '/rest/v1/' + tbl + '?select=id,name,score,created_at&order=score.desc,created_at.asc&limit=100';
           return fetchWithTimeout(url, {
             method: 'GET',
             headers: buildSupabaseHeaders()
@@ -692,19 +713,61 @@
       function saveLocalFallbackEntry(cleanName, score) {
         var list = getCurrentTop10().slice();
         var ts = Date.now();
-        var entry = { id: 'loc-' + ts, name: cleanName, score: score, ts: ts };
-        list.push(entry);
+        var existing = null;
+        for (var j = 0; j < list.length; j++) {
+          if (list[j].name === cleanName) {
+            existing = list[j];
+            break;
+          }
+        }
+
+        var updated = false;
+        var entryId = existing ? existing.id : ('loc-' + ts);
+        var bestScore = score;
+
+        if (existing) {
+          if (score > existing.score) {
+            existing.score = score;
+            existing.ts = ts;
+            updated = true;
+          } else {
+            bestScore = existing.score;
+          }
+        } else {
+          list.push({ id: entryId, name: cleanName, score: score, ts: ts });
+          updated = true;
+        }
+
         list = saveLocalTop10(list);
         globalState.list = list;
 
         var rank = -1;
         for (var i = 0; i < list.length; i++) {
-          if (list[i].ts === ts && list[i].score === score && list[i].name === cleanName) {
+          if (list[i].name === cleanName) {
             rank = i + 1;
+            bestScore = list[i].score;
+            entryId = list[i].id || entryId;
             break;
           }
         }
-        return { online: false, list: list, rank: rank, name: cleanName, entryId: entry.id };
+        return {
+          online: false,
+          list: list,
+          rank: rank,
+          name: cleanName,
+          entryId: entryId,
+          updated: updated,
+          bestScore: bestScore
+        };
+      }
+
+      function findEntryInList(list, id, name) {
+        for (var i = 0; i < list.length; i++) {
+          if ((id && list[i].id === id) || list[i].name === name) {
+            return { rank: i + 1, item: list[i] };
+          }
+        }
+        return { rank: -1, item: null };
       }
 
       function submitScoreOnline(playerName, score) {
@@ -721,32 +784,116 @@
         if (LEADERBOARD_CONFIG.mode === 'supabase') {
           var base = getSupabaseBaseUrl();
           var tbl = LEADERBOARD_CONFIG.supabaseTable || 'zdbo_highscores';
-          return fetchWithTimeout(base + '/rest/v1/' + tbl, {
+
+          // 1. Primär: Atomare Supabase-RPC (aktualisiert nur, wenn neuer Score > Bestwert)
+          return fetchWithTimeout(base + '/rest/v1/rpc/submit_highscore', {
             method: 'POST',
-            headers: buildSupabaseHeaders({
-              'Content-Type': 'application/json',
-              'Prefer': 'return=representation'
-            }),
-            body: JSON.stringify({ name: cleanName, score: score })
+            headers: buildSupabaseHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ p_name: cleanName, p_score: score })
           }, 5000).then(function (r) {
-            if (!r.ok) throw new Error('HTTP ' + r.status);
+            if (!r.ok) throw new Error('RPC ' + r.status);
             return r.json();
-          }).then(function (inserted) {
-            var insertedRow = Array.isArray(inserted) ? inserted[0] : inserted;
-            var insertedId = insertedRow ? insertedRow.id : null;
+          }).then(function (rpcData) {
+            var row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+            var rowId = row ? row.id : null;
+            var wasUpdated = row ? !!row.updated : true;
+            var bestScore = (row && typeof row.score === 'number') ? row.score : score;
             return syncRemoteTop10().then(function (res) {
-              var rank = -1;
-              for (var i = 0; i < res.list.length; i++) {
-                if ((insertedId && res.list[i].id === insertedId) ||
-                    (res.list[i].name === cleanName && res.list[i].score === score)) {
-                  rank = i + 1;
-                  break;
-                }
-              }
-              return { online: true, list: res.list, rank: rank, name: cleanName, entryId: insertedId };
+              var found = findEntryInList(res.list, rowId, cleanName);
+              return {
+                online: true,
+                list: res.list,
+                rank: found.rank,
+                name: cleanName,
+                entryId: rowId || (found.item ? found.item.id : null),
+                updated: wasUpdated,
+                bestScore: found.item ? found.item.score : bestScore
+              };
             });
           }).catch(function () {
-            return saveLocalFallbackEntry(cleanName, score);
+            // 2. Fallback falls RPC noch nicht angelegt wurde: Vorher pruefen, keine niedrigeren Scores einfuegen
+            var checkUrl = base + '/rest/v1/' + tbl + '?name=eq.' + encodeURIComponent(cleanName) + '&select=id,name,score&order=score.desc&limit=1';
+            return fetchWithTimeout(checkUrl, {
+              method: 'GET',
+              headers: buildSupabaseHeaders()
+            }, 4500).then(function (r) {
+              if (!r.ok) throw new Error('HTTP ' + r.status);
+              return r.json();
+            }).then(function (rows) {
+              var existing = (Array.isArray(rows) && rows.length) ? rows[0] : null;
+              if (existing && existing.score >= score) {
+                return syncRemoteTop10().then(function (res) {
+                  var found = findEntryInList(res.list, existing.id, cleanName);
+                  return {
+                    online: true,
+                    list: res.list,
+                    rank: found.rank,
+                    name: cleanName,
+                    entryId: existing.id,
+                    updated: false,
+                    bestScore: existing.score
+                  };
+                });
+              }
+
+              var reqPromise;
+              if (existing) {
+                reqPromise = fetchWithTimeout(base + '/rest/v1/' + tbl + '?id=eq.' + encodeURIComponent(existing.id), {
+                  method: 'PATCH',
+                  headers: buildSupabaseHeaders({
+                    'Content-Type': 'application/json',
+                    'Prefer': 'return=representation'
+                  }),
+                  body: JSON.stringify({ score: score })
+                }, 4500).then(function (r) {
+                  if (!r.ok) throw new Error('PATCH ' + r.status);
+                  return r.json();
+                }).catch(function () {
+                  return fetchWithTimeout(base + '/rest/v1/' + tbl, {
+                    method: 'POST',
+                    headers: buildSupabaseHeaders({
+                      'Content-Type': 'application/json',
+                      'Prefer': 'return=representation'
+                    }),
+                    body: JSON.stringify({ name: cleanName, score: score })
+                  }, 4500).then(function (r2) {
+                    if (!r2.ok) throw new Error('POST ' + r2.status);
+                    return r2.json();
+                  });
+                });
+              } else {
+                reqPromise = fetchWithTimeout(base + '/rest/v1/' + tbl, {
+                  method: 'POST',
+                  headers: buildSupabaseHeaders({
+                    'Content-Type': 'application/json',
+                    'Prefer': 'return=representation'
+                  }),
+                  body: JSON.stringify({ name: cleanName, score: score })
+                }, 4500).then(function (r) {
+                  if (!r.ok) throw new Error('POST ' + r.status);
+                  return r.json();
+                });
+              }
+
+              return reqPromise.then(function (inserted) {
+                var insertedRow = Array.isArray(inserted) ? inserted[0] : inserted;
+                var insertedId = insertedRow ? insertedRow.id : null;
+                return syncRemoteTop10().then(function (res) {
+                  var found = findEntryInList(res.list, insertedId, cleanName);
+                  return {
+                    online: true,
+                    list: res.list,
+                    rank: found.rank,
+                    name: cleanName,
+                    entryId: insertedId || (found.item ? found.item.id : null),
+                    updated: true,
+                    bestScore: found.item ? found.item.score : score
+                  };
+                });
+              });
+            }).catch(function () {
+              return saveLocalFallbackEntry(cleanName, score);
+            });
           });
         }
 
@@ -763,18 +910,17 @@
           globalState.online = true;
           globalState.list = list;
           globalState.lastSync = Date.now();
-          var rank = (data && typeof data.rank === 'number') ? data.rank : -1;
           var entryId = (data && data.id) ? data.id : null;
-          if (rank === -1) {
-            for (var i = 0; i < list.length; i++) {
-              if ((entryId && list[i].id === entryId) ||
-                  (list[i].name === cleanName && list[i].score === score)) {
-                rank = i + 1;
-                break;
-              }
-            }
-          }
-          return { online: true, list: list, rank: rank, name: cleanName, entryId: entryId };
+          var found = findEntryInList(list, entryId, cleanName);
+          return {
+            online: true,
+            list: list,
+            rank: found.rank,
+            name: cleanName,
+            entryId: entryId || (found.item ? found.item.id : null),
+            updated: (data && typeof data.updated === 'boolean') ? data.updated : true,
+            bestScore: found.item ? found.item.score : score
+          };
         }).catch(function () {
           return saveLocalFallbackEntry(cleanName, score);
         });
@@ -1510,9 +1656,8 @@
           refreshMute();
         });
 
-        // Vollbild-Button ausblenden, sobald Spiel als Home-Screen-App laeuft
         if (!isStandaloneMode()) {
-          var fsW = 104;
+          var fsW = 96;
           var fsCenterX = (xRight - muteW - 8) - fsW / 2;
           var fsBg = scene.add.rectangle(fsCenterX, yPos, fsW, btnH, 0x160b2e)
             .setStrokeStyle(2, 0x00f5d4).setDepth(55).setInteractive({ useHandCursor: true });
@@ -1662,7 +1807,6 @@
             self.popChar();
           });
 
-          // Gewuenschte Emojis
           addStaticRow(['💙','🤍','🎉','🥳','🎆','✨','🍻','⚽'], 265, 78, 36, 8, 0x160930, 0xffe600, '#ffffff', 20, 'Arial,"Apple Color Emoji","Segoe UI Emoji",sans-serif');
           addStaticRow(['😎','😍','🐱','🐴','🦄','🐼','🦊','⚒️'], 307, 78, 36, 8, 0x160930, 0xffe600, '#ffffff', 20, 'Arial,"Apple Color Emoji","Segoe UI Emoji",sans-serif');
 
@@ -2362,7 +2506,6 @@
             var wobbleY = 0;
 
             if (e.type === 'druffi') {
-              // Gelegentlich kurzes Stehenbleiben und danach weiterlaufen
               if (e.canPause && !e.pausedDone && e.sp.x <= e.pauseX) {
                 e.pausedDone = true;
                 e.pauseT = 0.28 + Math.random() * 0.20;
@@ -2377,7 +2520,6 @@
                 e.sp.angle = Math.sin(time * e.wobbleFreq + e.ph) * e.tiltAmp;
               }
 
-              // Typischer Spurwechsel des Druffi (weiches Gleiten)
               if (!e.sw && e.sp.x <= e.swX) {
                 e.sw = true;
                 var dChoices = [0,1,2].filter(function (lx) { return lx !== e.lane; });
@@ -2389,7 +2531,6 @@
             } else if (e.type === 'zivicop') {
               ebob = Math.abs(Math.sin(time * 0.011 + e.ph)) * 2.5;
 
-              // Sehr seltener (ca. 4 %), einmaliger und angekuendigter Spurwechsel
               if (e.canSwitch && !e.sw) {
                 if (!e.telegraphed && e.sp.x <= e.swX + 95) {
                   e.telegraphed = true;
@@ -2514,13 +2655,11 @@
           };
 
           if (type === 'zivicop' && !disableSwitch) {
-            // Ca. 4 % Wahrscheinlichkeit fuer einen einzigen, angekuendigten Spurwechsel
             enemyObj.canSwitch = (Math.random() < 0.04);
             enemyObj.telegraphed = false;
             enemyObj.swX = 430 + Math.random() * 110;
             enemyObj.targetLane = (lane === 1) ? (Math.random() < 0.5 ? 0 : 2) : 1;
           } else if (type === 'druffi') {
-            // Subtile individuelle Unterschiede beim Torkeln + gelegentliche kurze Pause
             enemyObj.wobbleAmp = 1.5 + Math.random() * 4.5;
             enemyObj.tiltAmp = 2.0 + Math.random() * 5.0;
             enemyObj.wobbleFreq = 0.008 + Math.random() * 0.007;
@@ -2539,7 +2678,6 @@
           var roll = Math.random() * (wZ + wT + wD);
           var type = roll < wZ ? 'zivicop' : roll < wZ + wT ? 'tuersteher' : 'druffi';
 
-          // Seltene Doppel-Zivicops (ca. 4,5 % bei Zivicop-Spawn) in derselben Spur mit Abstand
           var isZiviDuo = (type === 'zivicop' && Math.random() < 0.045);
           this.spawnSingleEnemy(type, lane, x, isZiviDuo);
           if (isZiviDuo) {
@@ -2802,7 +2940,18 @@
                     self.savedRank = res.rank;
                     self.savedEntryId = res.entryId;
                     self.savedName = res.name;
-                    if (res.rank > 0) {
+
+                    if (res.updated === false) {
+                      if (res.rank > 0) {
+                        self.promoSubTxt
+                          .setText('🏆 ' + res.name + ' bleibt Platz #' + res.rank + ' (' + res.bestScore + ' Sticker)!')
+                          .setColor('#00f5d4');
+                      } else {
+                        self.promoSubTxt
+                          .setText('🏆 Dein Bestwert (' + res.bestScore + ' Sticker) bleibt gespeichert!')
+                          .setColor('#00f5d4');
+                      }
+                    } else if (res.rank > 0) {
                       self.promoSubTxt
                         .setText('✅ ' + res.name + ' Platz #' + res.rank + (res.online ? ' (global)' : ' (lokal)') + ' · Top 3 erhalten Überraschung')
                         .setColor('#00f5d4');
