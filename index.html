@@ -649,7 +649,7 @@
 
         if (LEADERBOARD_CONFIG.mode === 'supabase') {
           var base = getSupabaseBaseUrl();
-          var tbl = LEADERBOARD_CONFIG.supabaseTable || 'zdbo_highscores';
+          var tbl = LEADERBOARD_CONFIG.supabaseTable || 'top_zdbo_highscores';
           var url = base + '/rest/v1/' + tbl + '?select=id,name,score,created_at&order=score.desc,created_at.asc&limit=10';
           return fetchWithTimeout(url, {
             method: 'GET',
