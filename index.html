@@ -149,7 +149,7 @@
   </div>
 
   <div id="game-container"></div>
-  <div id="portrait-overlay">↻ QUERFORMAT / VOLLBILD AKTIVIEREN</div>
+  <div id="portrait-overlay">⛶ Vollbild / Querformat</div>
 
   <div id="ios-install-modal" class="hidden">
     <div id="ios-install-card">
@@ -404,7 +404,7 @@
       refreshLayout();
     }
 
-    function handleAppModeButtonPress() {
+    function handleFullscreenButtonPress() {
       if (isStandaloneMode()) return;
       if (isIosDevice()) {
         openIosInstallModal(false);
@@ -453,7 +453,7 @@
     }
 
     portraitOverlay.addEventListener('click', function () {
-      handleAppModeButtonPress();
+      handleFullscreenButtonPress();
     });
 
     window.addEventListener('error', function (e) {
@@ -517,8 +517,23 @@
       function lsGet(k, d) { return safeLsGet(k, d); }
       function lsSet(k, v) { safeLsSet(k, v); }
 
+      function splitGraphemes(str) {
+        var s = String(str || '');
+        if (!s) return [];
+        try {
+          if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+            var seg = new Intl.Segmenter('de', { granularity: 'grapheme' });
+            var out = [];
+            var it = seg.segment(s);
+            for (var item of it) out.push(item.segment);
+            return out;
+          }
+        } catch (e) {}
+        return s.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]\uFE0F?|[^\uD800-\uDFFF]\uFE0F?/g) || [];
+      }
+
       function sliceUnicode(str, maxLen) {
-        return Array.from(String(str || '')).slice(0, maxLen).join('');
+        return splitGraphemes(str).slice(0, maxLen).join('');
       }
 
       if (lsGet(RESET_KEY, '') !== '1') {
@@ -1470,7 +1485,7 @@
       }
 
       // =======================================================================
-      // EINHEITLICHE HUD-BUTTONS OBEN RECHTS (TON + APP-MODUS/VOLLBILD)
+      // EINHEITLICHE HUD-BUTTONS OBEN RECHTS (TON + VOLLBILD)
       // =======================================================================
       function createTopRightHudButtons(scene, xRight, yPos) {
         var btnH = 30;
@@ -1495,19 +1510,19 @@
           refreshMute();
         });
 
-        // Vollbild-/App-Modus-Button ausblenden, sobald Spiel als Home-Screen-App laeuft
+        // Vollbild-Button ausblenden, sobald Spiel als Home-Screen-App laeuft
         if (!isStandaloneMode()) {
-          var appW = 114;
-          var appCenterX = (xRight - muteW - 8) - appW / 2;
-          var appBg = scene.add.rectangle(appCenterX, yPos, appW, btnH, 0x160b2e)
+          var fsW = 104;
+          var fsCenterX = (xRight - muteW - 8) - fsW / 2;
+          var fsBg = scene.add.rectangle(fsCenterX, yPos, fsW, btnH, 0x160b2e)
             .setStrokeStyle(2, 0x00f5d4).setDepth(55).setInteractive({ useHandCursor: true });
-          scene.add.text(appCenterX, yPos, '📱 Vollbild', {
+          scene.add.text(fsCenterX, yPos, '📱 Vollbild', {
             fontFamily:'Arial,Helvetica,sans-serif', fontSize:'12px', fontStyle:'bold', color:'#00f5d4'
           }).setOrigin(0.5).setDepth(56);
 
-          appBg.on('pointerdown', function (p, lx, ly, ev) {
+          fsBg.on('pointerdown', function (p, lx, ly, ev) {
             ev.stopPropagation();
-            handleAppModeButtonPress();
+            handleFullscreenButtonPress();
           });
         }
       }
@@ -1520,7 +1535,7 @@
           this.scene = scene;
           this.opts = opts || {};
           this.maxChars = 16;
-          this.chars = Array.from(String(this.opts.initialName || '')).slice(0, this.maxChars);
+          this.chars = splitGraphemes(this.opts.initialName || '').slice(0, this.maxChars);
           this.shiftOn = true;
           this.locked = false;
           this.letterKeys = [];
@@ -1606,22 +1621,18 @@
             });
           }
 
-          // Zeile 1: Zahlen 1-0 + ß + !
           addStaticRow(['1','2','3','4','5','6','7','8','9','0','ß','!'], 112, 52, 32, 5, 0x180b33, 0x00f5d4, '#00f5d4', 17, 'Arial,Helvetica,sans-serif');
 
-          // Zeile 2: q-p + ü
           addLetterRow([
             ['q','Q'],['w','W'],['e','E'],['r','R'],['t','T'],['z','Z'],
             ['u','U'],['i','I'],['o','O'],['p','P'],['ü','Ü']
           ], 149, 56, 32, 5);
 
-          // Zeile 3: a-l + ö + ä
           addLetterRow([
             ['a','A'],['s','S'],['d','D'],['f','F'],['g','G'],['h','H'],
             ['j','J'],['k','K'],['l','L'],['ö','Ö'],['ä','Ä']
           ], 186, 56, 32, 5);
 
-          // Zeile 4: SHIFT + y-m + . - + DEL
           var r4Pairs = [['y','Y'],['x','X'],['c','C'],['v','V'],['b','B'],['n','N'],['m','M']];
           var r4Gap = 5, shW = 74, r4W = 55, symW = 42, delW = 104;
           var r4Total = shW + r4Pairs.length * r4W + symW * 2 + delW + 10 * r4Gap;
@@ -1651,11 +1662,10 @@
             self.popChar();
           });
 
-          // Zeilen 5 & 6: Kuratierte Emojis (inkl. aller gewuenschten Party-/Musik-Emojis)
+          // Gewuenschte Emojis
           addStaticRow(['💙','🤍','🎉','🥳','🎆','✨','🍻','⚽'], 265, 78, 36, 8, 0x160930, 0xffe600, '#ffffff', 20, 'Arial,"Apple Color Emoji","Segoe UI Emoji",sans-serif');
           addStaticRow(['😎','😍','🐱','🐴','🦄','🐼','🦊','⚒️'], 307, 78, 36, 8, 0x160930, 0xffe600, '#ffffff', 20, 'Arial,"Apple Color Emoji","Segoe UI Emoji",sans-serif');
 
-          // Zeile 7: Aktionen
           makeKey(162, 370, 152, 42, 'OHNE NAME', 0x160a2e, 0x56437a, '#c7b8ff', 14, function () {
             if (self.locked) return;
             self.locked = true;
@@ -1672,7 +1682,6 @@
             self.confirm();
           });
 
-          // Physische Tastatur behaelt exakte Gross-/Kleinschreibung ohne Umwandlung
           this._keyHandler = function (ev) {
             if (self.locked) return;
             var k = ev.key;
@@ -1979,7 +1988,6 @@
               this.input.keyboard.once('keydown-ENTER', go);
             }
 
-            // Automatischer iOS-Installationshinweis (nur erste 3 Spielstarts, nicht in Web-App)
             this.time.delayedCall(220, function () {
               maybeShowAutoIosInstallHint();
             });
@@ -2037,7 +2045,6 @@
             color:'#ffffff', backgroundColor:'#c9184a', padding:{ x:8, y:3 }
           }).setOrigin(0.5, 0).setDepth(52).setVisible(false);
 
-          // Gleichwertige HUD-Buttons oben rechts (Vollbild + Ton)
           createTopRightHudButtons(this, W - 10, 30);
 
           this.powerHudG = this.add.graphics().setDepth(52);
@@ -2205,6 +2212,7 @@
           this.energy = Math.max(0, this.energy - drainRate * dt);
           if (this.energy <= 0) {
             this.dead = true; audio.playCollision(); audio.setZeugBoost(false); audio.setDuck(true);
+            this.cleanupEnemyHints();
             this.scene.pause();
             this.scene.launch('BustScene', { reason: 'water', score: this.score, hs: this.hs });
             return;
@@ -2304,8 +2312,6 @@
             this.spawnSticker(W + 65, targetLane);
           }
 
-          // Wasser-Balancing: Bei kritischer Energie (< 28-30 %) gezielt mehr Wasser,
-          // waehrend Zeug & Pfeffi ihre exakte Spawn-Frequenz behalten
           var critFactor = this.energy < 28 ? 1.32 : (this.energy < 31 ? 1.15 : 1.0);
           this.pTimer -= ms * critFactor;
           if (this.pTimer <= 0) {
@@ -2350,35 +2356,108 @@
           }
 
           for (var ei = this.enemies.length - 1; ei >= 0; ei--) {
-            var e = this.enemies[ei]; e.sp.x -= (moveSpeed + e.ex) * dt; e.sh.x = e.sp.x;
-            var ebob = e.type === 'tuersteher' ? 0 : Math.abs(Math.sin(time * 0.011 + e.ph)) * 2.5;
-            e.sp.y = LANES_Y[e.lane] - ebob;
-            e.sh.y = LANES_Y[e.lane] - 2;
+            var e = this.enemies[ei];
+            var curEx = e.ex;
+            var ebob = 0;
+            var wobbleY = 0;
 
-            if (e.type === 'druffi' && !e.sw && e.sp.x <= e.swX) {
-              e.sw = true; var ch = [0,1,2].filter(function (lx) { return lx !== e.lane; });
-              e.lane = ch[Math.floor(Math.random() * 2)];
-              e.sp.y = LANES_Y[e.lane]; e.sh.y = LANES_Y[e.lane] - 2;
+            if (e.type === 'druffi') {
+              // Gelegentlich kurzes Stehenbleiben und danach weiterlaufen
+              if (e.canPause && !e.pausedDone && e.sp.x <= e.pauseX) {
+                e.pausedDone = true;
+                e.pauseT = 0.28 + Math.random() * 0.20;
+              }
+              if (e.pauseT > 0) {
+                e.pauseT = Math.max(0, e.pauseT - dt);
+                curEx = 0;
+                e.sp.angle = Math.sin(time * 0.006 + e.ph) * 1.5;
+              } else {
+                ebob = Math.abs(Math.sin(time * 0.011 + e.ph)) * 2.5;
+                wobbleY = Math.sin(time * e.wobbleFreq + e.ph) * e.wobbleAmp;
+                e.sp.angle = Math.sin(time * e.wobbleFreq + e.ph) * e.tiltAmp;
+              }
+
+              // Typischer Spurwechsel des Druffi (weiches Gleiten)
+              if (!e.sw && e.sp.x <= e.swX) {
+                e.sw = true;
+                var dChoices = [0,1,2].filter(function (lx) { return lx !== e.lane; });
+                var oldDY = LANES_Y[e.lane];
+                e.lane = dChoices[Math.floor(Math.random() * 2)];
+                e.slideY = oldDY - LANES_Y[e.lane];
+                this.tweens.add({ targets: e, slideY: 0, duration: 150, ease: 'Quad.easeOut' });
+              }
+            } else if (e.type === 'zivicop') {
+              ebob = Math.abs(Math.sin(time * 0.011 + e.ph)) * 2.5;
+
+              // Sehr seltener (ca. 4 %), einmaliger und angekuendigter Spurwechsel
+              if (e.canSwitch && !e.sw) {
+                if (!e.telegraphed && e.sp.x <= e.swX + 95) {
+                  e.telegraphed = true;
+                  var arrow = (e.targetLane < e.lane) ? '▲' : '▼';
+                  e.hintTxt = this.add.text(e.sp.x, LANES_Y[e.lane] - 62, arrow, {
+                    fontFamily:'Arial,Helvetica,sans-serif', fontSize:'15px', fontStyle:'bold',
+                    color:'#ffe600', stroke:'#0b0714', strokeThickness:4
+                  }).setOrigin(0.5).setDepth(24);
+                }
+                if (e.sp.x <= e.swX) {
+                  e.sw = true;
+                  var oldZY = LANES_Y[e.lane];
+                  e.lane = e.targetLane;
+                  e.slideY = oldZY - LANES_Y[e.lane];
+                  this.tweens.add({ targets: e, slideY: 0, duration: 180, ease: 'Quad.easeOut' });
+                  if (e.hintTxt) {
+                    (function (ht) {
+                      this.tweens.add({ targets: ht, alpha: 0, duration: 180, onComplete: function () { if (ht && ht.scene) ht.destroy(); } });
+                    }).call(this, e.hintTxt);
+                    e.hintTxt = null;
+                  }
+                }
+              }
             }
-            if (e.lane === this.lane && Math.abs(e.sp.x - PLAYER_X) < 26) {
+
+            e.sp.x -= (moveSpeed + curEx) * dt;
+            e.sh.x = e.sp.x;
+            var baseY = LANES_Y[e.lane] + (e.slideY || 0);
+            e.sp.y = baseY - ebob + wobbleY;
+            e.sh.y = baseY - 2;
+
+            if (e.hintTxt && e.hintTxt.scene) {
+              e.hintTxt.x = e.sp.x;
+              e.hintTxt.y = e.sp.y - 60 - Math.abs(Math.sin(time * 0.016)) * 3;
+            }
+
+            if (e.lane === this.lane && Math.abs(e.sp.x - PLAYER_X) < 26 && Math.abs(e.slideY || 0) < 22) {
               if (zeugActive) {
                 this.confetti(e.sp.x, e.sp.y - 24); this.addScore(25);
                 this.floatTxt(e.sp.x, e.sp.y - 38, 'SMASH +25', '#ffe600');
                 audio.playSmash(); this.cameras.main.shake(90, 0.008);
+                if (e.hintTxt && e.hintTxt.scene) e.hintTxt.destroy();
                 e.sp.destroy(); e.sh.destroy(); this.enemies.splice(ei, 1); continue;
               }
               this.dead = true; audio.playCollision(); audio.setZeugBoost(false); audio.setDuck(true);
+              this.cleanupEnemyHints();
               this.scene.pause();
               this.scene.launch('BustScene', { reason: 'enemy', type: e.type, score: this.score, hs: this.hs });
               return;
             }
-            if (e.sp.x < -70) { e.sp.destroy(); e.sh.destroy(); this.enemies.splice(ei, 1); }
+            if (e.sp.x < -70) {
+              if (e.hintTxt && e.hintTxt.scene) e.hintTxt.destroy();
+              e.sp.destroy(); e.sh.destroy(); this.enemies.splice(ei, 1);
+            }
           }
 
           this.scoreTxt.setText('STICKER: ' + this.score);
           this.bestTxt.setText('BEST: ' + this.hs);
           this.drawEnergyBar(time);
           this.drawPowerupCountdownBars();
+        }
+
+        cleanupEnemyHints() {
+          for (var i = 0; i < this.enemies.length; i++) {
+            var ht = this.enemies[i].hintTxt;
+            if (ht && ht.scene) ht.destroy();
+            this.enemies[i].hintTxt = null;
+          }
         }
 
         spawnSticker(x, lane) {
@@ -2416,15 +2495,56 @@
           this.powerups.push({ sp: sp, gl: gl, type: type, lane: lane, by: by, ph: Math.random() * 6.28 });
         }
 
+        spawnSingleEnemy(type, lane, x, disableSwitch) {
+          var sh = this.add.ellipse(x, LANES_Y[lane] - 2, type === 'tuersteher' ? 40 : 32, 9, 0x000000, 0.55).setDepth(18);
+          var sp = this.add.image(x, LANES_Y[lane], this.eTexs[type]).setOrigin(0.5, 1).setDepth(19);
+          fitSprite(sp, type === 'tuersteher' ? 58 : 52, 58);
+
+          var enemyObj = {
+            sp: sp,
+            sh: sh,
+            type: type,
+            lane: lane,
+            ex: type === 'zivicop' ? 68 : type === 'druffi' ? 36 : 0,
+            sw: false,
+            swX: 330 + Math.random() * 210,
+            slideY: 0,
+            ph: Math.random() * 6.28,
+            hintTxt: null
+          };
+
+          if (type === 'zivicop' && !disableSwitch) {
+            // Ca. 4 % Wahrscheinlichkeit fuer einen einzigen, angekuendigten Spurwechsel
+            enemyObj.canSwitch = (Math.random() < 0.04);
+            enemyObj.telegraphed = false;
+            enemyObj.swX = 430 + Math.random() * 110;
+            enemyObj.targetLane = (lane === 1) ? (Math.random() < 0.5 ? 0 : 2) : 1;
+          } else if (type === 'druffi') {
+            // Subtile individuelle Unterschiede beim Torkeln + gelegentliche kurze Pause
+            enemyObj.wobbleAmp = 1.5 + Math.random() * 4.5;
+            enemyObj.tiltAmp = 2.0 + Math.random() * 5.0;
+            enemyObj.wobbleFreq = 0.008 + Math.random() * 0.007;
+            enemyObj.canPause = (Math.random() < 0.28);
+            enemyObj.pauseX = 410 + Math.random() * 170;
+            enemyObj.pauseT = 0;
+            enemyObj.pausedDone = false;
+          }
+
+          this.enemies.push(enemyObj);
+        }
+
         spawnEnemy(lane, x) {
           var sec = this.world.currentSection();
           var wZ = 1.1, wT = 0.9, wD = sec.druffi;
           var roll = Math.random() * (wZ + wT + wD);
           var type = roll < wZ ? 'zivicop' : roll < wZ + wT ? 'tuersteher' : 'druffi';
-          var sh = this.add.ellipse(x, LANES_Y[lane] - 2, type === 'tuersteher' ? 40 : 32, 9, 0x000000, 0.55).setDepth(18);
-          var sp = this.add.image(x, LANES_Y[lane], this.eTexs[type]).setOrigin(0.5, 1).setDepth(19);
-          fitSprite(sp, type === 'tuersteher' ? 58 : 52, 58);
-          this.enemies.push({ sp: sp, sh: sh, type: type, lane: lane, ex: type === 'zivicop' ? 68 : type === 'druffi' ? 36 : 0, sw: false, swX: 350 + Math.random() * 190, ph: Math.random() * 6.28 });
+
+          // Seltene Doppel-Zivicops (ca. 4,5 % bei Zivicop-Spawn) in derselben Spur mit Abstand
+          var isZiviDuo = (type === 'zivicop' && Math.random() < 0.045);
+          this.spawnSingleEnemy(type, lane, x, isZiviDuo);
+          if (isZiviDuo) {
+            this.spawnSingleEnemy('zivicop', lane, x + 105, true);
+          }
         }
 
         confetti(x, y) {
@@ -2662,7 +2782,6 @@
           if (this.immediateButtons) {
             revealButtons();
           } else {
-            // 0,5 Sekunden frueher einblenden (2400 ms statt 2900 ms)
             this.time.delayedCall(2400, revealButtons);
           }
 
