@@ -111,14 +111,19 @@
       font-family:Arial,Helvetica,sans-serif;
     }
     #ios-install-card {
-      max-width:440px; width:100%; background:#120626; border:3px solid var(--cyan);
+      max-width:450px; width:100%; background:#120626; border:3px solid var(--cyan);
       border-radius:10px; padding:22px 24px; text-align:left;
       box-shadow:0 0 28px rgba(0,245,212,.30);
     }
     #ios-install-title {
-      margin:0 0 12px; font-size:19px; font-weight:800; color:var(--yellow);
+      margin:0 0 10px; font-size:19px; font-weight:800; color:var(--yellow);
       text-align:center; font-family:"Courier New",Courier,monospace;
     }
+    #ios-install-note {
+      margin:0 0 12px; font-size:13.5px; line-height:1.45; color:#e6dcff;
+      background:#1b0c38; border-left:3px solid var(--magenta); padding:9px 11px; border-radius:4px;
+    }
+    #ios-install-note strong { color:var(--yellow); }
     #ios-install-steps {
       margin:0 0 18px; padding-left:20px; font-size:15px; line-height:1.6; color:#ffffff;
     }
@@ -148,11 +153,14 @@
   </div>
 
   <div id="game-container"></div>
-  <div id="portrait-overlay">⛶ Vollbild / Querformat</div>
+  <div id="portrait-overlay">⛶ Vollbild/Querformat</div>
 
   <div id="ios-install-modal" class="hidden">
     <div id="ios-install-card">
       <h2 id="ios-install-title">📱 VOLLBILD / APP-MODUS</h2>
+      <p id="ios-install-note">
+        <strong>Besonderheit bei iPhones:</strong> Apple erlaubt im normalen Safari-Browser leider keinen automatischen Vollbildmodus. So startest du das Spiel trotzdem im echten Vollbild:
+      </p>
       <ol id="ios-install-steps">
         <li>Auf das <strong>Teilen-Symbol</strong> tippen.</li>
         <li><strong>„Zum Home-Bildschirm“</strong> auswählen.</li>
@@ -281,8 +289,6 @@
 
     if (isStandaloneMode()) {
       portraitOverlay.classList.add('hidden');
-    } else if (isIosDevice()) {
-      portraitOverlay.textContent = '↻ IPHONE BITTE QUER DREHEN';
     }
 
     (function installTouchGuards() {
@@ -506,9 +512,10 @@
       var PLAYER_X = 160;
       var ZEUG_MAX = 6;
       var PFEFFI_MAX = 8;
+      var LEADERBOARD_LIMIT = 100;
 
       var HS_KEY = 'zdbo_afterhour_highscore_v2';
-      var TOP10_KEY = 'zdbo_afterhour_top10_v2';
+      var TOP100_KEY = 'zdbo_afterhour_top10_v2';
       var RESET_KEY = 'zdbo_afterhour_v2_reset_done';
       var MUTE_KEY = 'zdbo_afterhour_muted_v1';
       var LAST_NAME_KEY = 'zdbo_afterhour_lastname_v2';
@@ -539,10 +546,10 @@
         try {
           localStorage.removeItem('zdbo_afterhour_highscore_v1');
           localStorage.removeItem(HS_KEY);
-          localStorage.removeItem(TOP10_KEY);
+          localStorage.removeItem(TOP100_KEY);
         } catch (e) {}
         lsSet(HS_KEY, '0');
-        lsSet(TOP10_KEY, '[]');
+        lsSet(TOP100_KEY, '[]');
         lsSet(RESET_KEY, '1');
       }
 
@@ -552,7 +559,7 @@
         lastSync: 0
       };
 
-      // Dedupliziert automatisch alle Eintraege nach Spielername (Top 50)
+      // Dedupliziert automatisch nach Spielername (behaelt pro Spieler nur den hoechsten Score), Top 100
       function normalizeList(arr) {
         if (!Array.isArray(arr)) return [];
         var byName = {};
@@ -592,27 +599,27 @@
             if (b.score !== a.score) return b.score - a.score;
             return (a.ts || 0) - (b.ts || 0);
           })
-          .slice(0, 50);
+          .slice(0, LEADERBOARD_LIMIT);
       }
 
-      function loadLocalTop50() {
+      function loadLocalTop100() {
         try {
-          return normalizeList(JSON.parse(lsGet(TOP10_KEY, '[]')));
+          return normalizeList(JSON.parse(lsGet(TOP100_KEY, '[]')));
         } catch (e) {
           return [];
         }
       }
 
-      function saveLocalTop50(list) {
+      function saveLocalTop100(list) {
         var clean = normalizeList(list);
-        lsSet(TOP10_KEY, JSON.stringify(clean));
+        lsSet(TOP100_KEY, JSON.stringify(clean));
         return clean;
       }
 
-      saveLocalTop50(loadLocalTop50());
+      saveLocalTop100(loadLocalTop100());
 
-      function getCurrentTop50() {
-        return globalState.list ? globalState.list : loadLocalTop50();
+      function getCurrentTop100() {
+        return globalState.list ? globalState.list : loadLocalTop100();
       }
 
       function canUseRemote() {
@@ -659,16 +666,16 @@
         });
       }
 
-      function syncRemoteTop50() {
+      function syncRemoteTop100() {
         if (!canUseRemote() || typeof fetch !== 'function') {
           globalState.online = false;
-          return Promise.resolve({ online: false, list: getCurrentTop50() });
+          return Promise.resolve({ online: false, list: getCurrentTop100() });
         }
 
         if (LEADERBOARD_CONFIG.mode === 'supabase') {
           var base = getSupabaseBaseUrl();
           var tbl = LEADERBOARD_CONFIG.supabaseTable || 'zdbo_highscores';
-          var url = base + '/rest/v1/' + tbl + '?select=id,name,score,created_at&order=score.desc,created_at.asc&limit=150';
+          var url = base + '/rest/v1/' + tbl + '?select=id,name,score,created_at&order=score.desc,created_at.asc&limit=200';
           return fetchWithTimeout(url, {
             method: 'GET',
             headers: buildSupabaseHeaders()
@@ -676,14 +683,14 @@
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.json();
           }).then(function (rows) {
-            var list = saveLocalTop50(rows);
+            var list = saveLocalTop100(rows);
             globalState.online = true;
             globalState.list = list;
             globalState.lastSync = Date.now();
             return { online: true, list: list };
           }).catch(function () {
             globalState.online = false;
-            return { online: false, list: getCurrentTop50() };
+            return { online: false, list: getCurrentTop100() };
           });
         }
 
@@ -696,19 +703,19 @@
           return r.json();
         }).then(function (data) {
           var arr = Array.isArray(data) ? data : (data && Array.isArray(data.scores) ? data.scores : []);
-          var list = saveLocalTop50(arr);
+          var list = saveLocalTop100(arr);
           globalState.online = true;
           globalState.list = list;
           globalState.lastSync = Date.now();
           return { online: true, list: list };
         }).catch(function () {
           globalState.online = false;
-          return { online: false, list: getCurrentTop50() };
+          return { online: false, list: getCurrentTop100() };
         });
       }
 
       function saveLocalFallbackEntry(cleanName, score) {
-        var list = getCurrentTop50().slice();
+        var list = getCurrentTop100().slice();
         var ts = Date.now();
         var existing = null;
         for (var j = 0; j < list.length; j++) {
@@ -735,7 +742,7 @@
           updated = true;
         }
 
-        list = saveLocalTop50(list);
+        list = saveLocalTop100(list);
         globalState.list = list;
 
         var rank = -1;
@@ -794,7 +801,7 @@
             var rowId = row ? row.id : null;
             var wasUpdated = row ? !!row.updated : true;
             var bestScore = (row && typeof row.score === 'number') ? row.score : score;
-            return syncRemoteTop50().then(function (res) {
+            return syncRemoteTop100().then(function (res) {
               var found = findEntryInList(res.list, rowId, cleanName);
               return {
                 online: true,
@@ -817,7 +824,7 @@
             }).then(function (rows) {
               var existing = (Array.isArray(rows) && rows.length) ? rows[0] : null;
               if (existing && existing.score >= score) {
-                return syncRemoteTop50().then(function (res) {
+                return syncRemoteTop100().then(function (res) {
                   var found = findEntryInList(res.list, existing.id, cleanName);
                   return {
                     online: true,
@@ -873,7 +880,7 @@
               return reqPromise.then(function (inserted) {
                 var insertedRow = Array.isArray(inserted) ? inserted[0] : inserted;
                 var insertedId = insertedRow ? insertedRow.id : null;
-                return syncRemoteTop50().then(function (res) {
+                return syncRemoteTop100().then(function (res) {
                   var found = findEntryInList(res.list, insertedId, cleanName);
                   return {
                     online: true,
@@ -901,7 +908,7 @@
           return r.json();
         }).then(function (data) {
           var arr = (data && Array.isArray(data.scores)) ? data.scores : [];
-          var list = saveLocalTop50(arr);
+          var list = saveLocalTop100(arr);
           globalState.online = true;
           globalState.list = list;
           globalState.lastSync = Date.now();
@@ -921,10 +928,10 @@
         });
       }
 
-      function qualifiesForTop50(score) {
+      function qualifiesForTop100(score) {
         if (!score || score <= 0) return false;
-        var list = getCurrentTop50();
-        if (list.length < 50) return true;
+        var list = getCurrentTop100();
+        if (list.length < LEADERBOARD_LIMIT) return true;
         return score > list[list.length - 1].score;
       }
 
@@ -1693,7 +1700,7 @@
           var panel = scene.add.rectangle(W / 2, H / 2, 756, 424, 0x100522, 0.99).setStrokeStyle(4, 0x00f5d4);
           var innerBorder = scene.add.rectangle(W / 2, H / 2, 744, 412, 0x000000, 0).setStrokeStyle(1.5, 0xff2bd6);
 
-          var title = scene.add.text(W / 2, 33, '🏆 TOP 50 HIGHSCORE · ' + (this.opts.score || 0) + ' STICKER', {
+          var title = scene.add.text(W / 2, 33, '🏆 TOP 100 HIGHSCORE · ' + (this.opts.score || 0) + ' STICKER', {
             fontFamily:'"Courier New",monospace', fontSize:'19px', fontStyle:'bold',
             color:'#ffe600', stroke:'#05020a', strokeThickness:4
           }).setOrigin(0.5);
@@ -2022,7 +2029,7 @@
             this.registry.set('stickerKey', zdboStickerTex);
             this.registry.set('selectedCharacter', 'kalle');
 
-            syncRemoteTop50();
+            syncRemoteTop100();
 
             bootedOnce = true;
             setBootProgress(100, 'READY PLAYER 1!');
@@ -2039,7 +2046,7 @@
         constructor() { super('MenuScene'); }
         create() {
           try {
-            syncRemoteTop50();
+            syncRemoteTop100();
             var hs = parseInt(lsGet(HS_KEY, '0'), 10) || 0;
             var bgKeys = this.registry.get('bgRawKeys') || {};
             var pTexs = this.registry.get('playerTextures');
@@ -2143,7 +2150,7 @@
           this.zeugT = 0; this.pfeffiT = 0; this.waterPulse = 0; this.dead = false;
           this.eTimer = 1100; this.sTimer = 1215; this.pTimer = 4200;
 
-          syncRemoteTop50();
+          syncRemoteTop100();
 
           this.pTexs = this.registry.get('playerTextures');
           this.eTexs = this.registry.get('enemyTextures');
@@ -2840,7 +2847,7 @@
 
           this.promoSubTxt = this.add.text(W / 2, 296,
             this.savedRank > 0
-              ? ('✅ Platz #' + this.savedRank + ' in den Top 50! · Die Top 3 erhalten eine Überraschung')
+              ? ('✅ Platz #' + this.savedRank + ' in den Top 100! · Die Top 3 erhalten eine Überraschung')
               : '🏆 Die Top 3 erhalten eine Überraschung',
             {
               fontFamily:'Arial,"Apple Color Emoji","Segoe UI Emoji",sans-serif', fontSize:'14px', fontStyle:'bold',
@@ -2919,9 +2926,9 @@
           }
 
           if (this.allowNameEntry && this.score > 0) {
-            syncRemoteTop50().then(function () {
+            syncRemoteTop100().then(function () {
               if (!self.sys || !self.sys.isActive()) return;
-              if (!qualifiesForTop50(self.score)) return;
+              if (!qualifiesForTop100(self.score)) return;
 
               keyboardOpen = true;
               retroKb = new RetroKeyboardOverlay(self, {
@@ -2966,6 +2973,9 @@
         }
       }
 
+      // =======================================================================
+      // HIGHSCORE SCENE: SCROLLBARE TOP 100 MIT DEUTLICHER SCROLLBAR & HINWEISEN
+      // =======================================================================
       class HighscoreScene extends Phaser.Scene {
         constructor() { super('HighscoreScene'); }
         init(d) {
@@ -2974,8 +2984,6 @@
           this.highlightRank = (d && typeof d.highlightRank === 'number') ? d.highlightRank : -1;
           this.highlightId = (d && d.highlightId) ? d.highlightId : null;
           this.highlightName = (d && d.highlightName) ? d.highlightName : null;
-          this.scrollY = 0;
-          this.maxScroll = 0;
         }
         create() {
           audio.setDuck(true);
@@ -2997,72 +3005,120 @@
             fontFamily:'Arial,Helvetica,sans-serif', fontSize:'11px', fontStyle:'bold', color:'#c7b8ff'
           }).setOrigin(0, 0.5);
 
-          this.add.text(W / 2, 58, '🏆 TOP 50 HIGHSCORES', {
+          this.add.text(W / 2, 56, '🏆 TOP 100 HIGHSCORES', {
             fontFamily:'"Courier New",monospace', fontSize:'24px', fontStyle:'bold',
             color:'#ffe600', stroke:'#ff2bd6', strokeThickness:4
           }).setOrigin(0.5);
 
-          this.add.text(W / 2, 81, EVENT.titleLower + ' · ' + EVENT.date + ' · ' + EVENT.venue + ' · Top 3 erhalten Überraschung', {
+          this.add.text(W / 2, 78, EVENT.titleLower + ' · ' + EVENT.date + ' · ' + EVENT.venue + ' · Top 3 erhalten Überraschung', {
             fontFamily:'Arial,Helvetica,sans-serif', fontSize:'12px', fontStyle:'bold', color:'#00f5d4'
           }).setOrigin(0.5);
 
-          this.add.rectangle(W / 2, 230, 684, 266, 0x0d061f, 0.96).setStrokeStyle(2.5, 0x00f5d4);
-          this.rowsContainer = this.add.container(0, 0);
+          // Listen-Panel (y = 95 .. 353)
+          this.viewTop = 98;
+          this.viewH = 252;
+          this.add.rectangle(W / 2, 224, 684, 258, 0x0d061f, 0.96).setStrokeStyle(2.5, 0x00f5d4);
 
-          // Clipping-Maske: immer exakt 10 Eintraege im Rahmen sichtbar
-          var maskShape = this.make.graphics({ x: 0, y: 0, add: false });
-          maskShape.fillStyle(0xffffff);
-          maskShape.fillRect(62, 99, 676, 254);
-          var listMask = maskShape.createGeometryMask();
-          this.rowsContainer.setMask(listMask);
+          this.rowsContainer = this.add.container(0, 0).setDepth(20);
+          var maskG = this.make.graphics({ x: 0, y: 0, add: false });
+          maskG.fillStyle(0xffffff).fillRect(60, this.viewTop, 658, this.viewH);
+          this.rowsContainer.setMask(maskG.createGeometryMask());
 
-          // Dezenter Scrollbalken rechts innerhalb der Liste + Scroll-Hinweis
-          this.scrollTrack = this.add.rectangle(732, 226, 6, 248, 0x1c0f38, 0.9).setVisible(false);
-          this.scrollThumb = this.add.rectangle(732, 102, 6, 48, 0x00f5d4, 0.9).setOrigin(0.5, 0).setVisible(false);
-          this.scrollHint = this.add.text(736, 355, '⇅ SCROLLEN', {
-            fontFamily:'"Courier New",monospace', fontSize:'10px', fontStyle:'bold', color:'#c7b8ff'
-          }).setOrigin(1, 0.5).setVisible(false);
+          // Sanfte Fade-Indikatoren oben/unten in der Liste, damit Scrollbarkeit optisch sofort auffaellt
+          this.fadeTop = this.add.rectangle(388, 106, 646, 18, 0x0d061f, 0).setDepth(25);
+          this.fadeBottom = this.add.rectangle(388, 343, 646, 20, 0x0d061f, 0.85).setDepth(25);
 
-          this.renderRows(getCurrentTop50());
+          // Sichtbare Scrollbar + Pfeilbuttons rechts in der Box (x = 728)
+          this.thumbMinY = 136;
+          this.thumbMaxY = 314;
+          this.add.rectangle(728, 225, 10, 208, 0x1a0d36, 0.98).setStrokeStyle(1.5, 0x56437a).setDepth(26);
+          this.scrollThumb = this.add.rectangle(728, this.thumbMinY, 10, 30, 0x00f5d4, 1)
+            .setStrokeStyle(1.5, 0xffffff).setDepth(27);
+
+          var upBtn = this.add.text(728, 108, '▲', {
+            fontFamily:'Arial,Helvetica,sans-serif', fontSize:'14px', fontStyle:'bold',
+            color:'#ffe600', backgroundColor:'#1f103d', padding:{ x:4, y:1 }
+          }).setOrigin(0.5).setDepth(28).setInteractive({ useHandCursor: true });
+
+          var downBtn = this.add.text(728, 341, '▼', {
+            fontFamily:'Arial,Helvetica,sans-serif', fontSize:'14px', fontStyle:'bold',
+            color:'#ffe600', backgroundColor:'#1f103d', padding:{ x:4, y:1 }
+          }).setOrigin(0.5).setDepth(28).setInteractive({ useHandCursor: true });
+
+          // Deutlicher Scroll-Hinweis unter der Box
+          var scrollHint = this.add.text(W / 2, 364, '⇅ WISCHEN, ZIEHEN ODER MAUSRAD ZUM SCROLLEN (PLATZ 1–100)', {
+            fontFamily:'"Courier New",monospace', fontSize:'12px', fontStyle:'bold', color:'#ffe600'
+          }).setOrigin(0.5).setDepth(28);
+          this.tweens.add({ targets: scrollHint, alpha: 0.68, duration: 750, yoyo: true, repeat: -1 });
+
+          this.scrollY = 0;
+          this.maxScroll = 0;
+          this.renderRows(getCurrentTop100());
 
           var self = this;
-          syncRemoteTop50().then(function (res) {
-            if (!self.sys || !self.sys.isActive()) return;
-            self.renderRows(res.list);
-            if (res.online) {
-              self.statusBadge.setText('🌐 GLOBALE TOP 50 (ALLE GERÄTE)').setColor('#00f5d4');
+          function applyScroll(newY) {
+            self.scrollY = Phaser.Math.Clamp(newY, 0, self.maxScroll);
+            self.rowsContainer.y = -self.scrollY;
+            if (self.maxScroll > 0) {
+              var ratio = self.scrollY / self.maxScroll;
+              self.scrollThumb.y = self.thumbMinY + ratio * (self.thumbMaxY - self.thumbMinY);
             } else {
-              self.statusBadge.setText('📱 LOKALE TOP 50').setColor('#ffe600');
+              self.scrollThumb.y = self.thumbMinY;
             }
-          });
+            self.fadeTop.setAlpha(self.scrollY > 8 ? 0.78 : 0);
+            self.fadeBottom.setAlpha(self.scrollY < self.maxScroll - 8 ? 0.85 : 0);
+          }
+          this.applyScroll = applyScroll;
 
-          // Scrollen per Touch-/Maus-Ziehen, Mausrad oder Pfeiltasten
-          var dragging = false;
-          var lastPy = 0;
+          upBtn.on('pointerdown', function (p, lx, ly, ev) { ev.stopPropagation(); applyScroll(self.scrollY - 130); });
+          downBtn.on('pointerdown', function (p, lx, ly, ev) { ev.stopPropagation(); applyScroll(self.scrollY + 130); });
+
+          var draggingList = false, draggingBar = false, dragStartY = 0, dragStartScroll = 0;
           this.input.on('pointerdown', function (p) {
-            if (p.x >= 58 && p.x <= 742 && p.y >= 97 && p.y <= 363) {
-              dragging = true;
-              lastPy = p.y;
+            if (p.x >= 714 && p.x <= 744 && p.y >= 118 && p.y <= 332) {
+              draggingBar = true;
+              var r = Phaser.Math.Clamp((p.y - self.thumbMinY) / (self.thumbMaxY - self.thumbMinY), 0, 1);
+              applyScroll(r * self.maxScroll);
+              return;
+            }
+            if (p.x >= 58 && p.x <= 714 && p.y >= 95 && p.y <= 355) {
+              draggingList = true;
+              dragStartY = p.y;
+              dragStartScroll = self.scrollY;
             }
           });
           this.input.on('pointermove', function (p) {
-            if (!dragging || !p.isDown) return;
-            var dy = p.y - lastPy;
-            lastPy = p.y;
-            self.setScroll(self.scrollY - dy);
+            if (!p.isDown) return;
+            if (draggingBar) {
+              var r = Phaser.Math.Clamp((p.y - self.thumbMinY) / (self.thumbMaxY - self.thumbMinY), 0, 1);
+              applyScroll(r * self.maxScroll);
+            } else if (draggingList) {
+              applyScroll(dragStartScroll + (dragStartY - p.y));
+            }
           });
           this.input.on('pointerup', function () {
-            dragging = false;
+            draggingList = false;
+            draggingBar = false;
           });
-          this.input.on('wheel', function (pointer, gameObjects, deltaX, deltaY) {
-            self.setScroll(self.scrollY + deltaY * 0.45);
+          this.input.on('wheel', function (pointer, objs, dx, dy) {
+            applyScroll(self.scrollY + dy * 0.65);
           });
 
-          var retryBtn = this.add.rectangle(W / 2, 396, 300, 48, 0xff2bd6)
-            .setInteractive({ useHandCursor: true }).setStrokeStyle(3, 0x00f5d4);
-          var retryLbl = this.add.text(W / 2, 396, '▶ NOCHMAL SPIELEN', {
-            fontFamily:'"Courier New",monospace', fontSize:'21px', fontStyle:'bold', color:'#ffffff'
-          }).setOrigin(0.5);
+          syncRemoteTop100().then(function (res) {
+            if (!self.sys || !self.sys.isActive()) return;
+            self.renderRows(res.list);
+            if (res.online) {
+              self.statusBadge.setText('🌐 GLOBALE TOP 100 (ALLE GERÄTE)').setColor('#00f5d4');
+            } else {
+              self.statusBadge.setText('📱 LOKALE TOP 100').setColor('#ffe600');
+            }
+          });
+
+          var retryBtn = this.add.rectangle(W / 2, 401, 300, 44, 0xff2bd6)
+            .setInteractive({ useHandCursor: true }).setStrokeStyle(3, 0x00f5d4).setDepth(30);
+          var retryLbl = this.add.text(W / 2, 401, '▶ NOCHMAL SPIELEN', {
+            fontFamily:'"Courier New",monospace', fontSize:'20px', fontStyle:'bold', color:'#ffffff'
+          }).setOrigin(0.5).setDepth(31);
           this.tweens.add({ targets: [retryBtn, retryLbl], scaleX: 1.03, scaleY: 1.03, duration: 600, yoyo: true, repeat: -1 });
 
           function goRetry() {
@@ -3072,51 +3128,33 @@
 
           retryBtn.on('pointerdown', goRetry);
           if (this.input.keyboard) {
-            this.input.keyboard.on('keydown-UP', function () { self.setScroll(self.scrollY - 25); });
-            this.input.keyboard.on('keydown-DOWN', function () { self.setScroll(self.scrollY + 25); });
+            this.input.keyboard.on('keydown-UP', function () { applyScroll(self.scrollY - 52); });
+            this.input.keyboard.on('keydown-DOWN', function () { applyScroll(self.scrollY + 52); });
+            this.input.keyboard.on('keydown-PAGE_UP', function () { applyScroll(self.scrollY - 200); });
+            this.input.keyboard.on('keydown-PAGE_DOWN', function () { applyScroll(self.scrollY + 200); });
             this.input.keyboard.once('keydown-SPACE', goRetry);
             this.input.keyboard.once('keydown-ENTER', goRetry);
           }
 
           this.events.once('shutdown', function () {
-            if (maskShape) maskShape.destroy();
+            if (maskG) maskG.destroy();
           });
-        }
-
-        setScroll(y) {
-          this.scrollY = Phaser.Math.Clamp(y, 0, this.maxScroll);
-          this.rowsContainer.y = -this.scrollY;
-          if (this.maxScroll > 0 && this.scrollThumb) {
-            var trackTop = 102;
-            var travel = 248 - this.scrollThumb.height;
-            this.scrollThumb.y = trackTop + travel * (this.scrollY / this.maxScroll);
-          }
         }
 
         renderRows(list) {
           this.rowsContainer.removeAll(true);
 
-          if (!list || list.length === 0) {
-            this.maxScroll = 0;
-            this.scrollTrack.setVisible(false);
-            this.scrollThumb.setVisible(false);
-            this.scrollHint.setVisible(false);
-            this.setScroll(0);
+          var safeList = Array.isArray(list) ? list : [];
+          var totalRows = LEADERBOARD_LIMIT; // Alle 100 Plaetze sichtbar & scrollbar
+          var rowStep = 26;
+          var startY = 115;
 
-            var emptyTxt = this.add.text(W / 2, 230, 'Noch keine Einträge in der Top-50-Liste!\nSpiel eine Runde und sichere dir Platz #1.', {
-              fontFamily:'Arial,Helvetica,sans-serif', fontSize:'18px', fontStyle:'bold',
-              color:'#c7b8ff', align:'center', lineSpacing:8
-            }).setOrigin(0.5);
-            this.rowsContainer.add(emptyTxt);
-            return;
-          }
-
-          var totalRows = Math.max(10, Math.min(50, list.length));
-          this.maxScroll = Math.max(0, (totalRows - 10) * 25);
+          var bgG = this.add.graphics();
+          this.rowsContainer.add(bgG);
 
           for (var i = 0; i < totalRows; i++) {
-            var rowY = 112 + i * 25;
-            var item = list[i];
+            var rowY = startY + i * rowStep;
+            var item = safeList[i];
             var isTop3 = i < 3;
             var isHighlight = false;
             if (item) {
@@ -3125,50 +3163,43 @@
             }
 
             var rowBgCol = isHighlight ? 0x26124d : (i % 2 === 0 ? 0x15092b : 0x100622);
-            var rowRect = this.add.rectangle(W / 2, rowY, 646, 22, rowBgCol, 0.95);
+            bgG.fillStyle(rowBgCol, 0.95).fillRect(68, rowY - 11, 646, 22);
             if (isHighlight) {
-              rowRect.setStrokeStyle(2, 0x00f5d4);
+              bgG.lineStyle(2, 0x00f5d4, 1).strokeRect(68, rowY - 11, 646, 22);
             } else if (isTop3) {
-              rowRect.setStrokeStyle(1.5, i === 0 ? 0xffe600 : (i === 1 ? 0xd8f3ff : 0xff9e64));
+              bgG.lineStyle(1.5, i === 0 ? 0xffe600 : (i === 1 ? 0xd8f3ff : 0xff9e64), 1).strokeRect(68, rowY - 11, 646, 22);
             }
-            this.rowsContainer.add(rowRect);
 
-            var rankBadge = i === 0 ? '🥇 1.' : i === 1 ? '🥈 2.' : i === 2 ? '🥉 3.' : ('   ' + (i + 1) + '.');
+            var rankBadge = i === 0 ? '🥇 1.' : i === 1 ? '🥈 2.' : i === 2 ? '🥉 3.' : (' ' + (i + 1) + '.');
             var rankCol = i === 0 ? '#ffe600' : i === 1 ? '#d8f3ff' : i === 2 ? '#ff9e64' : '#c7b8ff';
 
-            var rTxt = this.add.text(104, rowY, rankBadge, {
+            var rTxt = this.add.text(84, rowY, rankBadge, {
               fontFamily:'"Courier New",monospace', fontSize:'14px', fontStyle:'bold', color: rankCol
             }).setOrigin(0, 0.5);
             this.rowsContainer.add(rTxt);
 
             if (item) {
               var displayName = item.name + (isHighlight ? '  (DU)' : '');
-              var nTxt = this.add.text(192, rowY, displayName, {
+              var nTxt = this.add.text(164, rowY, displayName, {
                 fontFamily:'Arial,"Apple Color Emoji","Segoe UI Emoji",sans-serif',
                 fontSize:'15px', fontStyle:'bold',
                 color: isHighlight ? '#00f5d4' : (isTop3 ? '#ffffff' : '#e4dcff')
               }).setOrigin(0, 0.5);
-              var sTxt = this.add.text(696, rowY, item.score + ' STICKER', {
+              var sTxt = this.add.text(704, rowY, item.score + ' STICKER', {
                 fontFamily:'"Courier New",monospace', fontSize:'14px', fontStyle:'bold',
                 color: isTop3 ? rankCol : '#00f5d4'
               }).setOrigin(1, 0.5);
               this.rowsContainer.add([nTxt, sTxt]);
             } else {
-              var d1 = this.add.text(192, rowY, '---', { fontFamily:'"Courier New",monospace', fontSize:'14px', color:'#56437a' }).setOrigin(0, 0.5);
-              var d2 = this.add.text(696, rowY, '---', { fontFamily:'"Courier New",monospace', fontSize:'14px', color:'#56437a' }).setOrigin(1, 0.5);
+              var d1 = this.add.text(164, rowY, '---', { fontFamily:'"Courier New",monospace', fontSize:'14px', color:'#56437a' }).setOrigin(0, 0.5);
+              var d2 = this.add.text(704, rowY, '---', { fontFamily:'"Courier New",monospace', fontSize:'14px', color:'#56437a' }).setOrigin(1, 0.5);
               this.rowsContainer.add([d1, d2]);
             }
           }
 
-          var hasScroll = this.maxScroll > 0;
-          this.scrollTrack.setVisible(hasScroll);
-          this.scrollThumb.setVisible(hasScroll);
-          this.scrollHint.setVisible(hasScroll);
-          if (hasScroll) {
-            var thumbH = Math.max(24, Math.round(248 * (10 / totalRows)));
-            this.scrollThumb.height = thumbH;
-          }
-          this.setScroll(this.scrollY);
+          var totalContentH = totalRows * rowStep + 14;
+          this.maxScroll = Math.max(0, totalContentH - this.viewH);
+          if (this.applyScroll) this.applyScroll(this.scrollY);
         }
       }
 
