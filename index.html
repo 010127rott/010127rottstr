@@ -556,10 +556,10 @@
       var globalState = {
         online: false,
         list: null,
-        lastSync: 0
+        lastSync: 0,
+        rpcUnavailable: false
       };
 
-      // Dedupliziert automatisch nach Spielername (behaelt pro Spieler nur den hoechsten Score), Top 100
       function normalizeList(arr) {
         if (!Array.isArray(arr)) return [];
         var byName = {};
@@ -654,7 +654,7 @@
 
       function fetchWithTimeout(url, opts, timeoutMs) {
         var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-        var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs || 5000) : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs || 3500) : null;
         var finalOpts = opts || {};
         if (controller) finalOpts.signal = controller.signal;
         return fetch(url, finalOpts).then(function (res) {
@@ -675,11 +675,11 @@
         if (LEADERBOARD_CONFIG.mode === 'supabase') {
           var base = getSupabaseBaseUrl();
           var tbl = LEADERBOARD_CONFIG.supabaseTable || 'zdbo_highscores';
-          var url = base + '/rest/v1/' + tbl + '?select=id,name,score,created_at&order=score.desc,created_at.asc&limit=200';
+          var url = base + '/rest/v1/' + tbl + '?select=id,name,score,created_at&order=score.desc,created_at.asc&limit=500';
           return fetchWithTimeout(url, {
             method: 'GET',
             headers: buildSupabaseHeaders()
-          }, 5000).then(function (r) {
+          }, 3500).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.json();
           }).then(function (rows) {
@@ -698,7 +698,7 @@
         return fetchWithTimeout(LEADERBOARD_CONFIG.phpUrl + sep + '_t=' + Date.now(), {
           method: 'GET',
           cache: 'no-store'
-        }, 4500).then(function (r) {
+        }, 3500).then(function (r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();
         }).then(function (data) {
@@ -712,6 +712,14 @@
           globalState.online = false;
           return { online: false, list: getCurrentTop100() };
         });
+      }
+
+      function mergeIntoCachedList(entryObj) {
+        var list = getCurrentTop100().slice();
+        list.push(entryObj);
+        list = saveLocalTop100(list);
+        globalState.list = list;
+        return list;
       }
 
       function saveLocalFallbackEntry(cleanName, score) {
@@ -789,109 +797,136 @@
           var base = getSupabaseBaseUrl();
           var tbl = LEADERBOARD_CONFIG.supabaseTable || 'zdbo_highscores';
 
-          return fetchWithTimeout(base + '/rest/v1/rpc/submit_highscore', {
-            method: 'POST',
-            headers: buildSupabaseHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({ p_name: cleanName, p_score: score })
-          }, 5000).then(function (r) {
-            if (!r.ok) throw new Error('RPC ' + r.status);
-            return r.json();
-          }).then(function (rpcData) {
+          var rpcPromise = globalState.rpcUnavailable
+            ? Promise.reject(new Error('RPC_SKIPPED'))
+            : fetchWithTimeout(base + '/rest/v1/rpc/submit_highscore', {
+                method: 'POST',
+                headers: buildSupabaseHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({ p_name: cleanName, p_score: score })
+              }, 3500).then(function (r) {
+                if (r.status === 404) globalState.rpcUnavailable = true;
+                if (!r.ok) throw new Error('RPC ' + r.status);
+                return r.json();
+              });
+
+          return rpcPromise.then(function (rpcData) {
             var row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
-            var rowId = row ? row.id : null;
-            var wasUpdated = row ? !!row.updated : true;
-            var bestScore = (row && typeof row.score === 'number') ? row.score : score;
-            return syncRemoteTop100().then(function (res) {
-              var found = findEntryInList(res.list, rowId, cleanName);
-              return {
-                online: true,
-                list: res.list,
-                rank: found.rank,
-                name: cleanName,
-                entryId: rowId || (found.item ? found.item.id : null),
-                updated: wasUpdated,
-                bestScore: found.item ? found.item.score : bestScore
-              };
+            if (!row || typeof row.score !== 'number') throw new Error('RPC_EMPTY');
+            var rowId = row.id || null;
+            var wasUpdated = !!row.updated;
+            var bestScore = Math.floor(row.score);
+            var list = mergeIntoCachedList({
+              id: rowId,
+              name: cleanName,
+              score: bestScore,
+              ts: row.created_at ? (Date.parse(row.created_at) || Date.now()) : Date.now()
             });
+            globalState.online = true;
+            syncRemoteTop100();
+            var found = findEntryInList(list, rowId, cleanName);
+            return {
+              online: true,
+              list: list,
+              rank: found.rank,
+              name: cleanName,
+              entryId: rowId || (found.item ? found.item.id : null),
+              updated: wasUpdated,
+              bestScore: found.item ? found.item.score : bestScore
+            };
           }).catch(function () {
-            var checkUrl = base + '/rest/v1/' + tbl + '?name=eq.' + encodeURIComponent(cleanName) + '&select=id,name,score&order=score.desc&limit=1';
+            // Fallback: Vorher pruefen, ob Name bereits einen hoeheren Score hat;
+            // falls PATCH durch RLS 0 Zeilen liefert ([]), sauber per POST speichern!
+            var checkUrl = base + '/rest/v1/' + tbl + '?name=eq.' + encodeURIComponent(cleanName) + '&select=id,name,score,created_at&order=score.desc&limit=1';
             return fetchWithTimeout(checkUrl, {
               method: 'GET',
               headers: buildSupabaseHeaders()
-            }, 4500).then(function (r) {
+            }, 3000).then(function (r) {
               if (!r.ok) throw new Error('HTTP ' + r.status);
               return r.json();
             }).then(function (rows) {
               var existing = (Array.isArray(rows) && rows.length) ? rows[0] : null;
-              if (existing && existing.score >= score) {
-                return syncRemoteTop100().then(function (res) {
-                  var found = findEntryInList(res.list, existing.id, cleanName);
-                  return {
-                    online: true,
-                    list: res.list,
-                    rank: found.rank,
-                    name: cleanName,
-                    entryId: existing.id,
-                    updated: false,
-                    bestScore: existing.score
-                  };
+              if (existing && Number(existing.score) >= score) {
+                var bestS = Math.floor(Number(existing.score));
+                var list = mergeIntoCachedList({
+                  id: existing.id,
+                  name: cleanName,
+                  score: bestS,
+                  ts: existing.created_at ? (Date.parse(existing.created_at) || Date.now()) : Date.now()
                 });
+                globalState.online = true;
+                syncRemoteTop100();
+                var found = findEntryInList(list, existing.id, cleanName);
+                return {
+                  online: true,
+                  list: list,
+                  rank: found.rank,
+                  name: cleanName,
+                  entryId: existing.id,
+                  updated: false,
+                  bestScore: bestS
+                };
               }
 
-              var reqPromise;
-              if (existing) {
-                reqPromise = fetchWithTimeout(base + '/rest/v1/' + tbl + '?id=eq.' + encodeURIComponent(existing.id), {
-                  method: 'PATCH',
-                  headers: buildSupabaseHeaders({
-                    'Content-Type': 'application/json',
-                    'Prefer': 'return=representation'
-                  }),
-                  body: JSON.stringify({ score: score })
-                }, 4500).then(function (r) {
-                  if (!r.ok) throw new Error('PATCH ' + r.status);
-                  return r.json();
-                }).catch(function () {
-                  return fetchWithTimeout(base + '/rest/v1/' + tbl, {
-                    method: 'POST',
-                    headers: buildSupabaseHeaders({
-                      'Content-Type': 'application/json',
-                      'Prefer': 'return=representation'
-                    }),
-                    body: JSON.stringify({ name: cleanName, score: score })
-                  }, 4500).then(function (r2) {
-                    if (!r2.ok) throw new Error('POST ' + r2.status);
-                    return r2.json();
-                  });
-                });
-              } else {
-                reqPromise = fetchWithTimeout(base + '/rest/v1/' + tbl, {
+              function doPost() {
+                return fetchWithTimeout(base + '/rest/v1/' + tbl, {
                   method: 'POST',
                   headers: buildSupabaseHeaders({
                     'Content-Type': 'application/json',
                     'Prefer': 'return=representation'
                   }),
                   body: JSON.stringify({ name: cleanName, score: score })
-                }, 4500).then(function (r) {
-                  if (!r.ok) throw new Error('POST ' + r.status);
-                  return r.json();
+                }, 3000).then(function (r2) {
+                  if (!r2.ok) throw new Error('POST ' + r2.status);
+                  return r2.json();
                 });
               }
 
-              return reqPromise.then(function (inserted) {
-                var insertedRow = Array.isArray(inserted) ? inserted[0] : inserted;
-                var insertedId = insertedRow ? insertedRow.id : null;
-                return syncRemoteTop100().then(function (res) {
-                  var found = findEntryInList(res.list, insertedId, cleanName);
-                  return {
-                    online: true,
-                    list: res.list,
-                    rank: found.rank,
-                    name: cleanName,
-                    entryId: insertedId || (found.item ? found.item.id : null),
-                    updated: true,
-                    bestScore: found.item ? found.item.score : score
-                  };
+              var writePromise;
+              if (existing) {
+                writePromise = fetchWithTimeout(base + '/rest/v1/' + tbl + '?id=eq.' + encodeURIComponent(existing.id), {
+                  method: 'PATCH',
+                  headers: buildSupabaseHeaders({
+                    'Content-Type': 'application/json',
+                    'Prefer': 'return=representation'
+                  }),
+                  body: JSON.stringify({ score: score })
+                }, 3000).then(function (r) {
+                  if (!r.ok) throw new Error('PATCH ' + r.status);
+                  return r.json();
+                }).then(function (patched) {
+                  // WICHTIG: Bei fehlender UPDATE-RLS-Policy gibt PostgREST 200 OK mit [] zurueck!
+                  if (!Array.isArray(patched) || patched.length === 0) {
+                    throw new Error('PATCH_BLOCKED_BY_RLS');
+                  }
+                  return patched;
+                }).catch(function () {
+                  return doPost();
                 });
+              } else {
+                writePromise = doPost();
+              }
+
+              return writePromise.then(function (saved) {
+                var savedRow = Array.isArray(saved) ? saved[0] : saved;
+                var savedId = savedRow ? savedRow.id : null;
+                var list = mergeIntoCachedList({
+                  id: savedId,
+                  name: cleanName,
+                  score: score,
+                  ts: Date.now()
+                });
+                globalState.online = true;
+                syncRemoteTop100();
+                var found = findEntryInList(list, savedId, cleanName);
+                return {
+                  online: true,
+                  list: list,
+                  rank: found.rank,
+                  name: cleanName,
+                  entryId: savedId || (found.item ? found.item.id : null),
+                  updated: true,
+                  bestScore: found.item ? found.item.score : score
+                };
               });
             }).catch(function () {
               return saveLocalFallbackEntry(cleanName, score);
@@ -903,7 +938,7 @@
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: cleanName, score: score })
-        }, 5000).then(function (r) {
+        }, 3500).then(function (r) {
           if (!r.ok) throw new Error('HTTP ' + r.status);
           return r.json();
         }).then(function (data) {
@@ -2973,9 +3008,6 @@
         }
       }
 
-      // =======================================================================
-      // HIGHSCORE SCENE: SCROLLBARE TOP 100 MIT DEUTLICHER SCROLLBAR & HINWEISEN
-      // =======================================================================
       class HighscoreScene extends Phaser.Scene {
         constructor() { super('HighscoreScene'); }
         init(d) {
@@ -3014,7 +3046,6 @@
             fontFamily:'Arial,Helvetica,sans-serif', fontSize:'12px', fontStyle:'bold', color:'#00f5d4'
           }).setOrigin(0.5);
 
-          // Listen-Panel (y = 95 .. 353)
           this.viewTop = 98;
           this.viewH = 252;
           this.add.rectangle(W / 2, 224, 684, 258, 0x0d061f, 0.96).setStrokeStyle(2.5, 0x00f5d4);
@@ -3024,11 +3055,9 @@
           maskG.fillStyle(0xffffff).fillRect(60, this.viewTop, 658, this.viewH);
           this.rowsContainer.setMask(maskG.createGeometryMask());
 
-          // Sanfte Fade-Indikatoren oben/unten in der Liste, damit Scrollbarkeit optisch sofort auffaellt
           this.fadeTop = this.add.rectangle(388, 106, 646, 18, 0x0d061f, 0).setDepth(25);
           this.fadeBottom = this.add.rectangle(388, 343, 646, 20, 0x0d061f, 0.85).setDepth(25);
 
-          // Sichtbare Scrollbar + Pfeilbuttons rechts in der Box (x = 728)
           this.thumbMinY = 136;
           this.thumbMaxY = 314;
           this.add.rectangle(728, 225, 10, 208, 0x1a0d36, 0.98).setStrokeStyle(1.5, 0x56437a).setDepth(26);
@@ -3045,7 +3074,6 @@
             color:'#ffe600', backgroundColor:'#1f103d', padding:{ x:4, y:1 }
           }).setOrigin(0.5).setDepth(28).setInteractive({ useHandCursor: true });
 
-          // Deutlicher Scroll-Hinweis unter der Box
           var scrollHint = this.add.text(W / 2, 364, '⇅ WISCHEN, ZIEHEN ODER MAUSRAD ZUM SCROLLEN (PLATZ 1–100)', {
             fontFamily:'"Courier New",monospace', fontSize:'12px', fontStyle:'bold', color:'#ffe600'
           }).setOrigin(0.5).setDepth(28);
@@ -3145,7 +3173,7 @@
           this.rowsContainer.removeAll(true);
 
           var safeList = Array.isArray(list) ? list : [];
-          var totalRows = LEADERBOARD_LIMIT; // Alle 100 Plaetze sichtbar & scrollbar
+          var totalRows = LEADERBOARD_LIMIT;
           var rowStep = 26;
           var startY = 115;
 
