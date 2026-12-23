@@ -135,6 +135,43 @@
       font-family:"Courier New",Courier,monospace;
     }
 
+    #soldout-modal {
+      position:fixed; inset:0; background:rgba(5,2,10,0.88); z-index:60;
+      display:flex; align-items:center; justify-content:center;
+      padding:max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+      background-image:repeating-linear-gradient(0deg, rgba(255,43,214,0.04) 0px, rgba(255,43,214,0.04) 2px, transparent 2px, transparent 4px);
+    }
+    #soldout-card {
+      width:100%; max-width:520px; background:#0e051d;
+      border:4px solid var(--cyan);
+      padding:26px 22px; text-align:center;
+      box-shadow:6px 6px 0 var(--magenta), -6px -6px 0 var(--yellow);
+    }
+    #soldout-subtop {
+      margin:0 0 12px; font-size:13px; font-weight:800; letter-spacing:2px;
+      color:var(--cyan); text-transform:uppercase;
+    }
+    #soldout-title {
+      margin:0 0 10px; font-size:30px; font-weight:900; letter-spacing:1.5px;
+      color:var(--yellow); text-shadow:3px 3px 0 #ff2bd6;
+      line-height:1.15;
+    }
+    #soldout-info {
+      margin:0 0 22px; font-size:13px; font-weight:700; letter-spacing:1px;
+      color:#00f5d4; text-transform:uppercase;
+    }
+    #soldout-btn {
+      display:inline-block; min-width:220px;
+      background:var(--magenta); color:#ffffff;
+      border:3px solid var(--yellow); border-radius:0;
+      padding:12px 24px; font-size:18px; font-weight:900; letter-spacing:1.5px;
+      font-family:"Courier New",Courier,monospace; cursor:pointer;
+      box-shadow:0 0 16px rgba(255,43,214,0.5);
+    }
+    #soldout-btn:active {
+      transform:scale(0.96);
+    }
+
     .hidden { display:none !important; }
   </style>
 </head>
@@ -154,6 +191,15 @@
 
   <div id="game-container"></div>
   <div id="portrait-overlay">⛶ Vollbild/Querformat</div>
+
+  <div id="soldout-modal" class="hidden">
+    <div id="soldout-card">
+      <p id="soldout-subtop">SYSTEM-INFO</p>
+      <h2 id="soldout-title">AFTERHOUR AUSVERKAUFT!</h2>
+      <p id="soldout-info">01.01.2027 · ROTTSTR. BOCHUM · KEINE ABENDKASSE</p>
+      <button id="soldout-btn" type="button" data-allow-fast-tap="1">[ ✓ BESTÄTIGEN ]</button>
+    </div>
+  </div>
 
   <div id="ios-install-modal" class="hidden">
     <div id="ios-install-card">
@@ -240,6 +286,23 @@
     var portraitOverlay = document.getElementById('portrait-overlay');
     var iosInstallModal = document.getElementById('ios-install-modal');
     var iosInstallClose = document.getElementById('ios-install-close');
+    var soldoutModal = document.getElementById('soldout-modal');
+    var soldoutBtn = document.getElementById('soldout-btn');
+    var soldoutShown = false;
+
+    function showSoldoutModal() {
+      if (soldoutShown || !soldoutModal) return;
+      soldoutShown = true;
+      soldoutModal.classList.remove('hidden');
+    }
+
+    if (soldoutBtn) {
+      soldoutBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        soldoutModal.classList.add('hidden');
+        if (typeof refreshLayout === 'function') refreshLayout();
+      });
+    }
 
     var IOS_HINT_ACK_KEY = 'zdbo_afterhour_ios_install_acks_v1';
     var bootedOnce = false;
@@ -2072,6 +2135,7 @@
               hideBootScreen();
               refreshLayout();
               self.scene.start('MenuScene');
+              showSoldoutModal();
             });
           } catch (e) { showFatal('BOOT CREATE ERROR: ' + e.message); }
         }
@@ -2195,6 +2259,25 @@
 
           var self = this;
           this.world = new BochumWorld(this);
+
+          // Leichter Schneefall
+          this.snowflakes = [];
+          for (var sf = 0; sf < 38; sf++) {
+            var rad = 1.2 + Math.random() * 2.0;
+            var flake = this.add.circle(
+              Math.random() * W,
+              60 + Math.random() * (H - 60),
+              rad,
+              0xffffff,
+              0.35 + Math.random() * 0.45
+            ).setDepth(28);
+            this.snowflakes.push({
+              sp: flake,
+              vy: 18 + Math.random() * 28,
+              vx: -10 - Math.random() * 14,
+              ph: Math.random() * 6.28
+            });
+          }
 
           this.stickers = []; this.powerups = []; this.enemies = [];
 
@@ -2621,6 +2704,22 @@
             if (e.sp.x < -70) {
               if (e.hintTxt && e.hintTxt.scene) e.hintTxt.destroy();
               e.sp.destroy(); e.sh.destroy(); this.enemies.splice(ei, 1);
+            }
+          }
+
+          // Schneeflocken bewegen
+          if (this.snowflakes) {
+            for (var sfi = 0; sfi < this.snowflakes.length; sfi++) {
+              var fl = this.snowflakes[sfi];
+              fl.sp.y += fl.vy * dt;
+              fl.sp.x += (fl.vx + Math.sin(time * 0.002 + fl.ph) * 12) * dt;
+              if (fl.sp.y > H + 4) {
+                fl.sp.y = 60;
+                fl.sp.x = Math.random() * (W + 80);
+              }
+              if (fl.sp.x < -8) {
+                fl.sp.x = W + 6;
+              }
             }
           }
 
