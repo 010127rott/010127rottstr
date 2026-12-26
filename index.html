@@ -208,6 +208,7 @@
         <strong>Besonderheit bei iPhones:</strong> Apple erlaubt im normalen Safari-Browser leider keinen automatischen Vollbildmodus. So startest du das Spiel trotzdem im echten Vollbild:
       </p>
       <ol id="ios-install-steps">
+        <li>Link im <strong>Browser</strong> (nicht Telegram) öffnen</li>
         <li>Auf das <strong>Teilen-Symbol</strong> tippen.</li>
         <li><strong>„Zum Home-Bildschirm“</strong> auswählen.</li>
         <li><strong>„Hinzufügen“</strong> bestätigen.</li>
@@ -1068,25 +1069,37 @@
           'Zu auffällig gefeiert.',
           'Die Bauchtasche war ein Hinweis zu viel.',
           'Der Bulle hatte dich seit dem Buddenbergplatz auf dem Schirm.',
-          'Zu viele Sticker. Zu verdächtig.'
+          'Zu viele Sticker. Zu verdächtig.',
+          'Kurz vor Jahresende nochmal die Statistik aufbessern',
+          'Böllerverbot, Stickerverbot – für dich ist das Jahr gelaufen.'
         ],
         tuersteher: [
           'Du diskutierst. Schlechte Idee.',
+          'Frohes Neues – aber woanders.',
           'Nicht auf der Liste.',
           'Einfach abgeprallt.',
           'Heute leider kein Einlass.',
-          'Versuch\'s später nochmal.'
+          'Versuch\'s später nochmal.',
+          'Die After war schon vor Weihnachten ausverkauft.',
+          'Die Liste ist so voll wie die Ostkurve gegen Bayern.'
         ],
         druffi: [
           'Er erzählt dir seine Lebensgeschichte. Drei Stunden lang.',
           'Du bist gefangen in einer Nahostdebatte.',
           'Eigentlich wollte er nur nach Feuer fragen.',
           'Nach 45 Minuten weißt du immer noch nicht, worum es geht.',
+          'Eigentlich wollte er nur fragen, wie spät es ist. Jetzt ist Februar.',
           'Er zeigt dir seine 127 unveröffentlichten Tracks.',
-          'Aus Versehen Augenkontakt hergestellt.'
+          'Aus Versehen Augenkontakt hergestellt.',
+          'Er schwärmt immer noch vom Metonym Set von letztem Jahr',
+          'Weißst du wann Jonathan auflegt?',
+          'Er schwört, im Westpark wohnt ein Fuchs, der Techno hört.'
         ],
         water: [
           'Zu wenig Wasser getrunken!',
+          'Dönninghaus Sauce ersetzt leider kein H2O.',
+          'Der VfL kämpft bis zum Schluss, dein Kreislauf leider nicht.'
+          'Sogar der VfL hat nach 90 Minuten mehr Puste als du.',
           'Komplett ausgetrocknet.',
           'Der Kreislauf macht nicht mehr mit.',
           'Nächste Runde bitte mehr Wasser.',
@@ -2260,24 +2273,6 @@
           var self = this;
           this.world = new BochumWorld(this);
 
-          // Leichter Schneefall
-          this.snowflakes = [];
-          for (var sf = 0; sf < 38; sf++) {
-            var rad = 1.2 + Math.random() * 2.0;
-            var flake = this.add.circle(
-              Math.random() * W,
-              60 + Math.random() * (H - 60),
-              rad,
-              0xffffff,
-              0.35 + Math.random() * 0.45
-            ).setDepth(28);
-            this.snowflakes.push({
-              sp: flake,
-              vy: 18 + Math.random() * 28,
-              vx: -10 - Math.random() * 14,
-              ph: Math.random() * 6.28
-            });
-          }
 
           this.stickers = []; this.powerups = []; this.enemies = [];
 
@@ -2704,22 +2699,6 @@
             if (e.sp.x < -70) {
               if (e.hintTxt && e.hintTxt.scene) e.hintTxt.destroy();
               e.sp.destroy(); e.sh.destroy(); this.enemies.splice(ei, 1);
-            }
-          }
-
-          // Schneeflocken bewegen
-          if (this.snowflakes) {
-            for (var sfi = 0; sfi < this.snowflakes.length; sfi++) {
-              var fl = this.snowflakes[sfi];
-              fl.sp.y += fl.vy * dt;
-              fl.sp.x += (fl.vx + Math.sin(time * 0.002 + fl.ph) * 12) * dt;
-              if (fl.sp.y > H + 4) {
-                fl.sp.y = 60;
-                fl.sp.x = Math.random() * (W + 80);
-              }
-              if (fl.sp.x < -8) {
-                fl.sp.x = W + 6;
-              }
             }
           }
 
